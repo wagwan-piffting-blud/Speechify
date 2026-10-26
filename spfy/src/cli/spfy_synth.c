@@ -257,7 +257,9 @@ static void argv_utf8_repair(int argc, char **argv)
 
 /* The pitch-mark pair is found by dropping the VDB's extension:
  * <voice>/tom8.vdb -> <voice>/tom8{.pmindex,.pmdata}, which is where
- * reveng/spfy4/tools/gen_pitchmarks_real.py writes them. */
+ * reveng/spfy4/tools/gen_pitchmarks_real.py writes them. A 16 kHz bank has
+ * none of its own and borrows the 8 kHz pair (tom16.vdb -> tom8), rescaled
+ * to the VDB's rate at load -- see spfy_pmarks_stem_for_vdb(). */
 
 /* Remembered VDB path, for `\s4m` - see spfy4_note_vdb_path() in
  * spfy_synth_lib.h for why it cannot just use argv. */
@@ -391,18 +393,8 @@ static void spfy4_apply_defaults(const char *vdb_path)
     if (!vdb_path || !*vdb_path) vdb_path = g_s4_vdb[0] ? g_s4_vdb : NULL;
     if (vdb_path && *vdb_path && !spfy_env("SPFY_PROSODY_PM")) {
         char stem[512];
-        size_t n = strlen(vdb_path);
-        const char *dot = NULL;
-        for (size_t i = n; i > 0; --i) {
-            char c = vdb_path[i - 1];
-            if (c == '/' || c == '\\') break;
-            if (c == '.') { dot = vdb_path + (i - 1); break; }
-        }
-        if (!dot) dot = vdb_path + n;
-        n = (size_t)(dot - vdb_path);
-        if (n < sizeof stem) {
-            memcpy(stem, vdb_path, n);
-            stem[n] = '\0';
+        (void)spfy_pmarks_stem_for_vdb(vdb_path, stem, sizeof stem);
+        if (stem[0]) {
             spfy4_env_default("SPFY_PROSODY_PM", stem);
             spfy_env_reset();
         }
@@ -1214,7 +1206,7 @@ static int append_recording_span(spfy_wsola_streamer_t *ws,
          * whether two consecutive units were a same-rec continuation. */
         fprintf(stderr,
                 "[unit] t=%7.1fms  uid=%7u  run=%3u  file=%4u  lp=%5u  dur=%4u  n=%4zu  nom=%4zu  align=%d  f0t=%u f0h=%u  cum=%llu\n",
-                (double)cum_n * 1000.0 / 8000.0,
+                (double)cum_n * 1000.0 / (double)(sample_rate ? sample_rate : 8000u),
                 ref ? ref->uid : 0u, ref ? ref->run_n : 0u,
                 file_idx, lp, dur, n, nominal_n, align, f0_tail, f0_head,
                 (unsigned long long)cum_n);
@@ -1512,6 +1504,8 @@ static void prosody_slot_out_dur(const spfy_voice_t *v,
                                  uint32_t *out_dur)
 {
     memset(out_dur, 0, (size_t)n_slots * sizeof *out_dur);
+    uint32_t sps = v->vdb.sample_rate / 1000u;
+    if (sps == 0u) sps = 8u;
     uint32_t prev_word_idx = 0xFFFFFFFFu;
     uint32_t last_emitted  = 0xFFFFFFFFu;
     int      prev_have     = 0;
@@ -1566,7 +1560,7 @@ static void prosody_slot_out_dur(const spfy_voice_t *v,
                 ms = (uint32_t)rn.local_pos - (uint32_t)rk.local_pos;
             else
                 ms = (uint32_t)rk.dur_like;
-            out_dur[s + k] = ms * 8u;
+            out_dur[s + k] = ms * sps;
         }
         last_emitted = s + run_n - 1;
         prev_have = 1;
@@ -4656,7 +4650,9 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             } else if (spfy_pmarks_load(pm_stem, &dp_marks) != SPFY_OK) {
                 spfy_log_warn("dp-f0: no pitch marks at '%s'; term DISABLED",
                               pm_stem);
-            } else if (spfy_reselect_build(&dp_f0, &v->units, &dp_marks)
+            } else if (spfy_pmarks_set_rate(&dp_marks, v->vdb.sample_rate)
+                       != SPFY_OK
+                       || spfy_reselect_build(&dp_f0, &v->units, &dp_marks)
                        != SPFY_OK) {
                 spfy_log_warn("dp-f0: could not build the F0 table; "
                               "term DISABLED");
@@ -7029,7 +7025,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
     memset(&pros, 0, sizeof pros);
 
     /* Inter-word gap fill. */
-    static int16_t SILENCE_BUF[1024];
+    static int16_t SILENCE_BUF[2048];
     {
         int floor_amp = 24;
         const char *fe_ = spfy_env("SPFY_INTERWORD_FLOOR");
@@ -7054,8 +7050,11 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
         if (env_silence_ms > 200) env_silence_ms = 200;
     }
     size_t silence_n = (size_t)env_silence_ms * (size_t)v->vdb.sample_rate / 1000u;
-    if (silence_n > sizeof SILENCE_BUF / sizeof *SILENCE_BUF)
-        silence_n = sizeof SILENCE_BUF / sizeof *SILENCE_BUF;
+    /* 128 ms of fill at any rate: 1024 samples at 8 kHz, 2048 at 16 kHz. */
+    size_t sil_cap = (size_t)v->vdb.sample_rate * 128u / 1000u;
+    if (sil_cap == 0 || sil_cap > sizeof SILENCE_BUF / sizeof *SILENCE_BUF)
+        sil_cap = sizeof SILENCE_BUF / sizeof *SILENCE_BUF;
+    if (silence_n > sil_cap) silence_n = sil_cap;
     /* Gap-fade width. */
     uint32_t gap_fade_n = 0;
     if (silence_n > 0) {
@@ -7083,6 +7082,11 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             if (spfy_pmarks_load(pm_stem, &pros.marks) != SPFY_OK) {
                 spfy_log_warn("prosody: no marks at '%s'; stage disabled",
                               pm_stem);
+            } else if (spfy_pmarks_set_rate(&pros.marks, v->vdb.sample_rate)
+                       != SPFY_OK) {
+                spfy_log_warn("prosody: marks at '%s' carry no rate; stage "
+                              "disabled", pm_stem);
+                spfy_pmarks_free(&pros.marks);
             } else {
                 /* pau lookup for the getPitchMarks-faithful skip above. */
                 pros.pau_label   = 0xFFFFu;
@@ -7686,8 +7690,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             if (gap_fade_n > 0) {
                 spfy_wsola_request_tail_save(&ws, gap_fade_n);
                 push_n = (size_t)gap_fade_n * 2u + silence_n;
-                if (push_n > sizeof SILENCE_BUF / sizeof *SILENCE_BUF)
-                    push_n = sizeof SILENCE_BUF / sizeof *SILENCE_BUF;
+                if (push_n > sil_cap) push_n = sil_cap;
             }
             (void)spfy_wsola_push_unit(&ws, SILENCE_BUF, push_n,
                                        sil_align);
@@ -8180,8 +8183,13 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             sil_ms = (int)((double)sil_ms * 100.0
                            / (100.0 + (double)phrase_rate_pct) + 0.5);
         if (sil_ms > 0) {
-            static const int16_t INTER_PHRASE_SILENCE[16000] = {0};
-            size_t cap = sizeof INTER_PHRASE_SILENCE / sizeof *INTER_PHRASE_SILENCE;
+            static const int16_t INTER_PHRASE_SILENCE[32000] = {0};
+            /* 2 s per push at any rate, so a long pause is chunked the same
+             * way at 16 kHz as it is at 8 kHz. */
+            size_t cap = (size_t)v->vdb.sample_rate * 2u;
+            if (cap == 0
+                || cap > sizeof INTER_PHRASE_SILENCE / sizeof *INTER_PHRASE_SILENCE)
+                cap = sizeof INTER_PHRASE_SILENCE / sizeof *INTER_PHRASE_SILENCE;
             size_t remain = (size_t)sil_ms * (size_t)v->vdb.sample_rate / 1000u;
             int sil_align = (spfy_env("SPFY_WSOLA_NO_SILENCE_FADE") != NULL) ? 0 : 1;
             while (remain > 0) {
@@ -8621,6 +8629,8 @@ int main(int argc, char **argv)
     /* --s4 / -4 turn on Speechify 4 mode; --no-s4 forces it off even when
      * SPFY_4_MODE is exported. */
     int s4_flag = 0;
+    /* --16k: the name form resolves <voice>16.vdb. 0 = not given. */
+    int want_16k = 0;
     /* The once-a-week update check, which runs AFTER the WAV is written and
      * never before it -- a synth the user is waiting on does not stop to
      * talk to GitHub. */
@@ -8633,6 +8643,8 @@ int main(int argc, char **argv)
                 s4_flag = 1;
             } else if (strcmp(a, "--no-s4") == 0) {
                 s4_flag = -1;
+            } else if (strcmp(a, "--16k") == 0) {
+                want_16k = 1;
             } else if (strcmp(a, "-f") == 0 || strcmp(a, "--file") == 0) {
                 if (r + 1 >= argc) {
                     fprintf(stderr, "%s: %s requires a file path argument\n",
@@ -8819,7 +8831,14 @@ int main(int argc, char **argv)
             "                      Individual SPFY_PROSODY_* variables still\n"
             "                      override it; see SPFY4_* near the top of\n"
             "                      spfy_synth.c for the values.\n"
-            "      --no-s4         force the mode off, ignoring SPFY_4_MODE\n",
+            "      --no-s4         force the mode off, ignoring SPFY_4_MODE\n"
+            "      --16k           use 16 kHz output (default: 8 kHz). The\n"
+            "                      <voice> form loads <voice>16.vdb instead of\n"
+            "                      <voice>8.vdb (SPFY_16K=1 does the same);\n"
+            "                      unit selection is unchanged, and S4 mode's\n"
+            "                      pitch marks come from the 8 kHz pair,\n"
+            "                      rescaled. With explicit paths the VDB sets\n"
+            "                      the rate, and --16k only checks it is 16 kHz.\n",
             argv[0], argv[0], argv[0]);
         return 2;
     }
@@ -8841,7 +8860,15 @@ int main(int argc, char **argv)
         int i = 1;
         if (name_form) {
             const char *want = argv[i++];
-            int rc = spfy_voice_resolve(want, argv[0], &found);
+            /* SPFY_16K is honoured by the name form only: the SAPI shims pass
+             * explicit <voice>8.vdb paths and declare an 8 kHz format, so an
+             * exported SPFY_16K must not reach them. */
+            if (!want_16k) {
+                const char *e = spfy_env("SPFY_16K");
+                if (e && *e && *e != '0') want_16k = 1;
+            }
+            int rc = spfy_voice_resolve_khz(want, argv[0], want_16k ? 16u : 0u,
+                                            &found);
             if (rc == -1) {
                 fprintf(stderr, "%s: no voice named '%s'.\n", argv[0], want);
                 print_voice_list(argv[0], stderr, 0);
@@ -8853,7 +8880,8 @@ int main(int argc, char **argv)
                         "%s: voice '%s' is incomplete in %s -- missing%s%s%s\n",
                         argv[0], want, found.dir,
                         found.vin[0] ? "" : " .vin",
-                        found.vdb[0] ? "" : " .vdb",
+                        found.vdb[0] ? "" : (want_16k ? " 16.vdb (--16k)"
+                                                      : " .vdb"),
                         found.vcf[0] ? "" : " .vcf");
                 free(file_text);
                 return 1;
@@ -8923,6 +8951,13 @@ int main(int argc, char **argv)
             free(file_text);
             return 1;
         }
+    }
+    if (want_16k && voice.vdb.sample_rate != 16000u) {
+        fprintf(stderr, "%s: --16k given but %s holds %u Hz audio\n",
+                argv[0], vdb_path, voice.vdb.sample_rate);
+        spfy_voice_free(&voice);
+        free(file_text);
+        return 1;
     }
 
 

@@ -291,6 +291,7 @@ spfy_synth.exe en-US\tom\tom.vin en-US\tom\tom8.vdb en-US\tom\tom.vcf ^
 | `-v`, `--verbose` | full FE and synth pipeline diagnostics |
 | `-4`, `--s4` | Speechify 4 mode |
 | `--no-s4` | force it off, ignoring `SPFY_4_MODE` |
+| `--16k` | 16 kHz output: the `<voice>` form loads `<voice>16.vdb` (`SPFY_16K=1` does the same); see [Voice database sample rates](#voice-database-sample-rates) |
 | `--list-voices` | every voice the search can see, offline |
 | `--list-available` | what the `voices` release offers, and what you already have |
 | `--install-voice <name>` | download, verify and unpack one voice |
@@ -324,6 +325,9 @@ match.
 
 `<voice>8.vdb` is preferred over `<voice>.vdb` whenever both exist, because a
 16 kHz bank sitting beside the 8 kHz one is not an equivalent substitute.
+`--16k` is the only way past that from the `<voice>` form: it asks for
+`<voice>16.vdb` and nothing else, and a voice without one is reported as
+incomplete rather than quietly rendered at 8 kHz.
 
 ### Voice database sample rates
 
@@ -351,6 +355,38 @@ decoded into noise that still scores plausibly.
 Output rate follows the VDB, and the WSOLA window follows with it: W is 80
 samples at 8 kHz and 160 at 16 kHz, both 10 ms, so durations are identical in
 milliseconds at either rate and only the sample counts change.
+
+Selecting the 16 kHz bank (2026-10-23):
+
+```cmd
+spfy_synth.exe tom "Did you see the storm warning?" out16.wav --16k
+spfy_synth.exe en-US\tom\tom.vin en-US\tom\tom16.vdb en-US\tom\tom.vcf "..." out16.wav
+```
+
+The `<voice>` form needs `--16k` (or `SPFY_16K=1`); with explicit paths the VDB
+sets the rate on its own and `--16k` only checks that it is 16 kHz. `SPFY_16K`
+is deliberately ignored by the explicit-path form, because the SAPI shims pass
+`<voice>8.vdb` paths and declare an 8 kHz wave format.
+
+What changes between the rates, and what does not:
+
+- **Unit selection is identical.** It is driven by the VIN alone; the uid, file,
+  `local_pos` and `dur_like` sequences match unit for unit at both rates.
+- **Pitch marks come from the 8 kHz pair.** A 16 kHz bank has no pmindex/pmdata
+  of its own, so `tom16.vdb` borrows `tom8.{pmindex,pmdata}` and every period is
+  rescaled to the VDB's rate at load (`spfy_pmarks_set_rate`, exactly x2 for
+  8 -> 16 kHz). Valid because units are addressed in milliseconds, so a 16 kHz
+  bank built from the same recordings is sample-locked to the 8 kHz one.
+- **Everything sample-counted is ms-based.** The prosody timeline, pau resize,
+  inter-word and inter-phrase silence chunks, and the LP-PSOLA grain bounds
+  (20..200 samples at 8 kHz, 40..400 at 16 kHz) all scale with the rate. The LP
+  order is fs/1000 + 2: 10 at 8 kHz, as tuned, and 18 at 16 kHz
+  (`SPFY_PSOLA_LP_ORDER` overrides it).
+- **Join lags are chosen independently.** The WSOLA lag search runs at the
+  output rate (stride 4 at 16 kHz), so a 16 kHz join can land up to 10 ms away
+  from the 8 kHz one. Over a sentence that walks the two renders apart by up to
+  ~20 ms; durations agree within 0.35%, and once each join's offset is taken out
+  the downsampled 16 kHz render correlates with the 8 kHz one at NCC 0.93-0.99.
 
 Warning: `tom16.vdb` in this repo is **not** a SpeechWorks file. It is an
 AudioSR super-resolution of the 8 kHz database, so its content above 4 kHz is
@@ -436,6 +472,21 @@ function words were unreduced (`it` as `ih t`). `SPFY_INLINE_PRON_LEGACY=1`
 restores the old segment-by-segment path; text containing an SPR escape
 `\![...]` still takes it. Gate: `spfy/test/pron_context_test.py`
 (`--expect-fail` proves it fails on the legacy path).
+
+When the host lets SAPI parse the XML (`SPF_IS_XML`, which most hosts do),
+the markup never reaches the translator above: SAPI cuts the text at every
+tag that changes the voice state and hands the engine one fragment per piece.
+Until 2026-10-23 the SAPI DLLs spoke each fragment as its own utterance, so
+`<volume level="0">A...</volume>The National Weather Service ...` made "The
+National Weather Service" a fresh sentence (its audio was sample-identical to
+the sentence spoken alone), and `in <volume level="40">Paducah</volume> has`
+closed "in" as a sentence of its own. Consecutive Speak / SpellOut fragments
+that share the rate and pitch are now one synth call: their texts are joined
+with spaces and each fragment's volume becomes an inline `\!vp`
+(`src/sapi/sapi_frag_merge.h`, used by both DLLs). Word and sentence events
+are mapped back to each fragment's own source offset. A rate or pitch change,
+`SilenceMSecs`, `<silence>`, `<bookmark>` and phoneme fragments still end the
+run. `SPFY_SAPI_NO_MERGE=1` restores fragment-by-fragment synthesis.
 
 The empty form (`<rate absspeed="-5"/>`) lasts until the enclosing element
 closes, as SAPI specifies. Every element now restores rate, pitch, volume,

@@ -16,6 +16,7 @@
 
 #include "sapiddk_min.h"
 #include "sapi_phone_table.h"
+#include "sapi_frag_merge.h"
 #include "pitch_shift.h"
 #include "time_stretch.h"
 
@@ -611,6 +612,62 @@ static HRESULT speak_one_frag_text64(SpfyEngine64 *impl,
     return hr;
 }
 
+/* Synth a run of `n` fragments (sapi_frag_merge.h) in one spfy_synth.exe
+ * call. Volume travels inline as \!vp, so streaming applies only the host's
+ * base volume; word offsets are absolute, so the text base is 0. */
+static HRESULT speak_run_text64(SpfyEngine64 *impl, const SPVTEXTFRAG *f,
+                                int n, ISpTTSEngineSite *site,
+                                float base_gain, float selection_st,
+                                float psola_st, float rate_factor,
+                                uint64_t *cum_samples, FILE *dbg)
+{
+    sapi_merged_t m;
+    if (!sapi_merge_frags(f, n, &m)) return E_OUTOFMEMORY;
+
+    ULONG word_n = 0, sent_n = 0;
+    ULONG *sent_starts = NULL;
+    word_pos_t *words = scan_words(m.wtext, m.wlen, &word_n,
+                                    &sent_starts, &sent_n);
+    free(sent_starts);
+    if (words)
+        for (ULONG i = 0; i < word_n; ++i)
+            words[i].offset = sapi_merged_src_offset(&m, words[i].offset);
+
+    WCHAR temp_dir[MAX_PATH];
+    GetTempPathW(MAX_PATH, temp_dir);
+    WCHAR wav_path[MAX_PATH], evt_path[MAX_PATH];
+    _snwprintf(wav_path, MAX_PATH, L"%ls\\spfy_sapi64_%lu_%llu.wav",
+               temp_dir, GetCurrentProcessId(),
+               (unsigned long long)*cum_samples);
+    _snwprintf(evt_path, MAX_PATH, L"%ls\\spfy_sapi64_%lu_%llu.tsv",
+               temp_dir, GetCurrentProcessId(),
+               (unsigned long long)*cum_samples);
+
+    WCHAR exe[MAX_PATH];
+    HRESULT hr = E_FAIL;
+    int rc = -1;
+    if (words && locate_synth_exe(exe, MAX_PATH)) {
+        rc = run_synth_subprocess(exe, impl->voice_name, m.u8,
+                                  wav_path, evt_path, selection_st);
+        if (rc == 0) {
+            if (psola_st != 0.0f) psola_shift_wav_inplace(wav_path, psola_st);
+            if (rate_factor != 1.0f) rate_stretch_wav_inplace(wav_path, rate_factor);
+            hr = stream_wav_with_events(site, wav_path, evt_path,
+                                        words, word_n, *cum_samples, 0,
+                                        base_gain, rate_factor, cum_samples);
+        }
+    }
+    if (dbg) {
+        fprintf(dbg, "[run of %d frags] text=\"%s\" rc=%d\n", n, m.u8, rc);
+        fflush(dbg);
+    }
+    DeleteFileW(wav_path);
+    DeleteFileW(evt_path);
+    free(words);
+    sapi_merged_free(&m);
+    return hr;
+}
+
 static HRESULT STDMETHODCALLTYPE
 tts_Speak(ISpTTSEngine *This, DWORD dwSpeakFlags, REFGUID rguidFormatId,
           const WAVEFORMATEX *pWaveFormatEx,
@@ -693,7 +750,11 @@ tts_Speak(ISpTTSEngine *This, DWORD dwSpeakFlags, REFGUID rguidFormatId,
     }
 
     /* Per-fragment iteration mirroring the 32-bit DLL - see
-     * spfy_sapi.c::tts_Speak for the rationale. */
+     * spfy_sapi.c::tts_Speak for the rationale. Runs of mergeable fragments
+     * are one synth call (sapi_frag_merge.h). */
+    /* Not getenv(): the static CRT's copy predates anything the host set
+     * after starting, which is when a SAPI host sets it. */
+    int merge = GetEnvironmentVariableA("SPFY_SAPI_NO_MERGE", NULL, 0) == 0;
     int frag_idx = 0;
     for (const SPVTEXTFRAG *f = pTextFragList; f && !abort_flag;
          f = f->pNext, ++frag_idx) {
@@ -750,10 +811,21 @@ tts_Speak(ISpTTSEngine *This, DWORD dwSpeakFlags, REFGUID rguidFormatId,
                 wev.lParam = (LPARAM)f->ulTextSrcOffset;
                 pOutputSite->lpVtbl->AddEvents(pOutputSite, &wev, 1);
             }
-            HRESULT fhr = speak_one_frag_text64(impl, f, pOutputSite,
-                                                gain, sel_st, psola_st,
-                                                rate_factor,
-                                                &cum_samples);
+            int run = sapi_frag_run_length(f, merge);
+            HRESULT fhr;
+            if (run > 1) {
+                fhr = speak_run_text64(impl, f, run, pOutputSite,
+                                       (float)site_base_vol / 100.0f,
+                                       sel_st, psola_st, rate_factor,
+                                       &cum_samples, dbg);
+                for (int k = 1; k < run; ++k) f = f->pNext;
+                frag_idx += run - 1;
+            } else {
+                fhr = speak_one_frag_text64(impl, f, pOutputSite,
+                                            gain, sel_st, psola_st,
+                                            rate_factor,
+                                            &cum_samples);
+            }
             if (FAILED(fhr)) hr = fhr;
             break;
         }

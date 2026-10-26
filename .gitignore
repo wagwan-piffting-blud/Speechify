@@ -10,7 +10,6 @@ commands.txt
 *.csv
 *.log
 reveng/att/
-reveng/ss_rs/
 *.json*
 !tom_vin_structure.json
 !spfy/test/oracle/corpus.jsonl

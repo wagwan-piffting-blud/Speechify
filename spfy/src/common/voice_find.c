@@ -297,6 +297,10 @@ const char *spfy_voice_search_path(void)
 
 /* --------------------------------------------------------- the triple --- */
 
+/* Bank wanted by fill_triple: 0 is the 8 kHz-first default, 16 asks for
+ * `<name>16.vdb` and nothing else. */
+static unsigned g_want_khz = 0;
+
 /* Fill the three paths for a voice folder. Returns 0 when all three exist. */
 static int fill_triple(const char *lang, const char *dir, const char *real,
                        spfy_voice_paths *out)
@@ -320,7 +324,16 @@ static int fill_triple(const char *lang, const char *dir, const char *real,
     /* ⛔ `<name>8.vdb` FIRST AND ALWAYS. A voice can ship a 16 kHz bank
      * beside the 8 kHz one, and picking it silently changes what the engine
      * concatenates -- see the "never use the 16k vdb" note. Only when there
-     * is no 8 kHz bank at all does the plain name apply. */
+     * is no 8 kHz bank at all does the plain name apply.
+     *
+     * --16k is the one explicit way past that: it names `<name>16.vdb` and
+     * does NOT fall back, so a voice without a 16 kHz bank reports missing
+     * rather than quietly rendering at 8 kHz. */
+    if (g_want_khz == 16u) {
+        snprintf(out->vdb, sizeof out->vdb, "%s16.vdb", stem);
+        if (!file_exists(out->vdb)) { out->vdb[0] = '\0'; ok = 0; }
+        return ok ? 0 : -2;
+    }
     snprintf(out->vdb, sizeof out->vdb, "%s8.vdb", stem);
     if (!file_exists(out->vdb)) {
         snprintf(out->vdb, sizeof out->vdb, "%s.vdb", stem);
@@ -407,8 +420,27 @@ int spfy_voice_is_name(const char *s)
     return 1;
 }
 
+static int voice_resolve(const char *name, const char *argv0,
+                         spfy_voice_paths *out);
+
 int spfy_voice_resolve(const char *name, const char *argv0,
                        spfy_voice_paths *out)
+{
+    return spfy_voice_resolve_khz(name, argv0, 0u, out);
+}
+
+int spfy_voice_resolve_khz(const char *name, const char *argv0, unsigned khz,
+                           spfy_voice_paths *out)
+{
+    int rc;
+    g_want_khz = (khz == 16u) ? 16u : 0u;
+    rc = voice_resolve(name, argv0, out);
+    g_want_khz = 0u;
+    return rc;
+}
+
+static int voice_resolve(const char *name, const char *argv0,
+                         spfy_voice_paths *out)
 {
     roots_t roots;
     size_t i;

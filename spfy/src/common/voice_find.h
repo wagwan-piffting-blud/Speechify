@@ -53,6 +53,12 @@ int spfy_voice_is_name(const char *s);
 int spfy_voice_resolve(const char *name, const char *argv0,
                        spfy_voice_paths *out);
 
+/* As spfy_voice_resolve(), choosing the VDB bank by rate: `khz` 0 or 8 is
+ * the default (`<voice>8.vdb`, else `<voice>.vdb`); 16 requires
+ * `<voice>16.vdb` and reports it missing (-2) rather than falling back. */
+int spfy_voice_resolve_khz(const char *name, const char *argv0, unsigned khz,
+                           spfy_voice_paths *out);
+
 /* Every voice found under every search root, sorted by lang then name and
  * de-duplicated by lang/name (the first root wins). Returns the count
  * WRITTEN, which is capped at `max`. */

@@ -5,6 +5,7 @@
 #include "../common/log.h"
 #include "../../include/spfy/spfy.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -82,6 +83,72 @@ int spfy_pmarks_load(const char *stem, spfy_pmarks_t *out)
     free(ibuf);
     free(dbuf);
     return SPFY_OK;
+}
+
+int spfy_pmarks_set_rate(spfy_pmarks_t *t, uint32_t rate)
+{
+    if (!t || !t->data || rate == 0u || t->rate == 0u) return SPFY_E_INVAL;
+    if (t->rate == rate) return SPFY_OK;
+    uint32_t from = t->rate;
+    int exact = (rate % from) == 0u;
+    uint32_t mul = exact ? rate / from : 0u;
+    size_t n_clip = 0;
+    for (size_t i = 0; i < t->n_data; ++i) {
+        int64_t p = exact
+                  ? (int64_t)t->data[i] * (int64_t)mul
+                  : ((int64_t)t->data[i] * (int64_t)rate
+                     + (t->data[i] < 0 ? -(int64_t)(from / 2u)
+                                       :  (int64_t)(from / 2u)))
+                    / (int64_t)from;
+        if (p > INT16_MAX) { p = INT16_MAX; ++n_clip; }
+        if (p < INT16_MIN) { p = INT16_MIN; ++n_clip; }
+        t->data[i] = (int16_t)p;
+    }
+    if (n_clip)
+        spfy_log_warn("pmarks: %zu period(s) clipped rescaling %u -> %u Hz",
+                      n_clip, from, rate);
+    t->rate = rate;
+    return SPFY_OK;
+}
+
+static int pm_index_exists(const char *stem)
+{
+    char path[1024];
+    if (snprintf(path, sizeof path, "%s.pmindex", stem) >= (int)sizeof path)
+        return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+int spfy_pmarks_stem_for_vdb(const char *vdb_path, char *out, size_t out_n)
+{
+    if (!vdb_path || !out || out_n == 0) return -1;
+    out[0] = '\0';
+    size_t n = strlen(vdb_path);
+    size_t base = 0, end = n;
+    for (size_t i = n; i > 0; --i) {
+        char c = vdb_path[i - 1];
+        if (c == '/' || c == '\\') { base = i; break; }
+        if (c == '.' && end == n) end = i - 1;
+    }
+    if (end >= out_n) return -1;
+    memcpy(out, vdb_path, end);
+    out[end] = '\0';
+    if (pm_index_exists(out)) return 0;
+
+    size_t d = end;
+    while (d > base && out[d - 1] >= '0' && out[d - 1] <= '9') --d;
+    if (d == end || d == base || d + 2 > out_n) return -1;
+    char alt[1024];
+    if (d + 2 > sizeof alt) return -1;
+    memcpy(alt, out, d);
+    alt[d] = '8';
+    alt[d + 1] = '\0';
+    if (!pm_index_exists(alt)) return -1;
+    memcpy(out, alt, d + 2);
+    return 0;
 }
 
 void spfy_pmarks_free(spfy_pmarks_t *t)

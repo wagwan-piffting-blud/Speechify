@@ -247,9 +247,13 @@ void spfy_wsola_init(spfy_wsola_streamer_t *s, spfy_wav_writer_t *wav)
                                    spfy_wsola_w_for_rate(
                                        wav ? wav->sample_rate : 8000u),
                                    SPFY_WSOLA_OLA_SAMPLES_MAX);
-    s->max_lag     = parse_env_u32("SPFY_WSOLA_LAG",
-                                   SPFY_WSOLA_MAX_LAG_DEFAULT,
+    /* The legacy path's lag range is W too: 80 @ 8 kHz, 160 @ 16 kHz. */
+    {
+        uint32_t lag0 = spfy_wsola_w_for_rate(wav ? wav->sample_rate : 8000u);
+        if (lag0 > SPFY_WSOLA_MAX_LAG_MAX) lag0 = SPFY_WSOLA_MAX_LAG_MAX;
+        s->max_lag = parse_env_u32("SPFY_WSOLA_LAG", lag0,
                                    SPFY_WSOLA_MAX_LAG_MAX);
+    }
     /* ⚠ Reverted from 2*ola_samples. The engine's tail BUFFER is this+0xc =
      * 2W, but that is search history for the lag correlation, not held-back
      * output: its per-join duration loss measured on the output cursor is a

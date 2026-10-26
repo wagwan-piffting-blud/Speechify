@@ -380,6 +380,17 @@ int main(int argc, char **argv)
             printf("      marks total=%ld, units with marks=%ld\n", total, nz);
             check(total > 500000 && total < 1200000,
                   "pmarks: mark count in the expected band");
+            {
+                int16_t *ref = (int16_t *)malloc(pm.n_data * sizeof *ref);
+                int same = ref != NULL;
+                if (ref) memcpy(ref, pm.data, pm.n_data * sizeof *ref);
+                check(spfy_pmarks_set_rate(&pm, 16000u) == SPFY_OK
+                      && pm.rate == 16000u, "pmarks: rescale to 16000");
+                for (size_t i = 0; same && i < pm.n_data; ++i)
+                    if (pm.data[i] != (int16_t)(ref[i] * 2)) same = 0;
+                check(same, "pmarks: 16 kHz periods are exactly 2x");
+                free(ref);
+            }
             spfy_pmarks_free(&pm);
         }
     } else {

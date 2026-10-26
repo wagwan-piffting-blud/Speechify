@@ -13,8 +13,39 @@
 #define M_PI 3.14159265358979323846
 #endif
 
-#define MIN_PERIOD  20
-#define MAX_PERIOD  200
+/* Grain half-width bounds in samples at 8 kHz (400 Hz .. 40 Hz); scaled by
+ * rate so they keep meaning the same pitch range at 16 kHz. */
+#define MIN_PERIOD_8K  20
+#define MAX_PERIOD_8K  200
+
+typedef struct {
+    int32_t min_p, max_p;
+    int     order;
+    int     rate;
+} psola_geom_t;
+
+/* LP order fs/1000 + 2: 10 at 8 kHz, the order the method was tuned at, and
+ * 18 at 16 kHz, enough poles for the formants the wider band adds. */
+#define LP_ORDER_MAX 18
+
+static psola_geom_t psola_geom(int sample_rate)
+{
+    psola_geom_t g;
+    if (sample_rate <= 0) sample_rate = 8000;
+    g.rate  = sample_rate;
+    g.min_p = (int32_t)((int64_t)MIN_PERIOD_8K * sample_rate / 8000);
+    g.max_p = (int32_t)((int64_t)MAX_PERIOD_8K * sample_rate / 8000);
+    if (g.min_p < 1) g.min_p = 1;
+    if (g.max_p < g.min_p) g.max_p = g.min_p;
+    g.order = sample_rate / 1000 + 2;
+    {
+        const char *e = spfy_env("SPFY_PSOLA_LP_ORDER");
+        if (e && *e) g.order = (int)strtol(e, NULL, 10);
+    }
+    if (g.order < 2) g.order = 2;
+    if (g.order > LP_ORDER_MAX) g.order = LP_ORDER_MAX;
+    return g;
+}
 
 /* Fractional-delay interpolator: Kaiser-windowed sinc, 48 taps. */
 #define FD_TAPS 48
@@ -167,7 +198,6 @@ double spfy_prosody_deadzone(double r, double dz_st)
     return pow(2.0, st / 12.0);
 }
 
-#define LP_ORDER 10
 #define LP_BW_EXPAND 0.994
 
 /* Levinson-Durbin. */
@@ -181,7 +211,7 @@ static int lp_levinson(const double *r, int p, double *a)
         for (int j = 1; j < i; ++j) acc -= a[j - 1] * r[i - j];
         double k = acc / e;
         if (!(k > -0.999 && k < 0.999)) return -1;
-        double tmp[LP_ORDER];
+        double tmp[LP_ORDER_MAX];
         for (int j = 0; j < i - 1; ++j)
             tmp[j] = a[j] - k * a[i - 2 - j];
         for (int j = 0; j < i - 1; ++j) a[j] = tmp[j];
@@ -195,21 +225,22 @@ static int lp_levinson(const double *r, int p, double *a)
 /* One all-pole fit per analysis mark, over a two-period Hamming window
  * centred on it. */
 static int lp_fit(const int16_t *x, int32_t n, int32_t centre, int32_t half,
-                  double *a)
+                  const psola_geom_t *g, double *a)
 {
-    double r[LP_ORDER + 1];
+    const int order = g->order;
+    double r[LP_ORDER_MAX + 1];
     int32_t lo = centre - half, hi = centre + half;
     if (lo < 0) lo = 0;
     if (hi > n) hi = n;
     int32_t len = hi - lo;
-    if (len < LP_ORDER * 3) return -1;
+    if (len < order * 3) return -1;
     double *w = (double *)malloc((size_t)len * sizeof *w);
     if (!w) return -1;
     for (int32_t i = 0; i < len; ++i) {
         double h = 0.54 - 0.46 * cos(2.0 * M_PI * (double)i / (double)(len - 1));
         w[i] = (double)x[lo + i] * h;
     }
-    for (int k = 0; k <= LP_ORDER; ++k) {
+    for (int k = 0; k <= order; ++k) {
         double s = 0.0;
         for (int32_t i = k; i < len; ++i) s += w[i] * w[i - k];
         r[k] = s;
@@ -218,15 +249,15 @@ static int lp_fit(const int16_t *x, int32_t n, int32_t centre, int32_t half,
     if (!(r[0] > 0.0)) return -1;
     /* Conditioning: a touch of white noise plus lag windowing. */
     r[0] *= 1.0001;
-    for (int k = 1; k <= LP_ORDER; ++k) {
-        double f = 2.0 * M_PI * 60.0 * (double)k / 8000.0;
+    for (int k = 1; k <= order; ++k) {
+        double f = 2.0 * M_PI * 60.0 * (double)k / (double)g->rate;
         r[k] *= exp(-0.5 * f * f);
     }
-    if (lp_levinson(r, LP_ORDER, a) != 0) return -1;
-    double g = 1.0;
-    for (int k = 0; k < LP_ORDER; ++k) {
-        g *= LP_BW_EXPAND;
-        a[k] *= g;
+    if (lp_levinson(r, order, a) != 0) return -1;
+    double bw = 1.0;
+    for (int k = 0; k < order; ++k) {
+        bw *= LP_BW_EXPAND;
+        a[k] *= bw;
     }
     return 0;
 }
@@ -250,10 +281,12 @@ static double fd_read_d(const double *b, int32_t n, int32_t m, const double *h)
 }
 
 static int warp_unit_lp(int16_t *buf, size_t n, const int32_t *amark, int m,
-                        const int32_t *space, const double *ratio, int level)
+                        const int32_t *space, const double *ratio, int level,
+                        const psola_geom_t *geo)
 {
     const int32_t N = (int32_t)n;
-    double *lpc = (double *)calloc((size_t)m * LP_ORDER, sizeof *lpc);
+    const int order = geo->order;
+    double *lpc = (double *)calloc((size_t)m * (size_t)order, sizeof *lpc);
     double *res = (double *)calloc(n, sizeof *res);
     double *acc = (double *)calloc(n, sizeof *acc);
     double *wsum = (double *)calloc(n, sizeof *wsum);
@@ -263,9 +296,10 @@ static int warp_unit_lp(int16_t *buf, size_t n, const int32_t *amark, int m,
     }
     for (int j = 0; j < m; ++j) {
         int32_t half = space[j];
-        if (half < MIN_PERIOD) half = MIN_PERIOD;
-        if (half > MAX_PERIOD) half = MAX_PERIOD;
-        if (lp_fit(buf, N, amark[j], half, lpc + (size_t)j * LP_ORDER) != 0) {
+        if (half < geo->min_p) half = geo->min_p;
+        if (half > geo->max_p) half = geo->max_p;
+        if (lp_fit(buf, N, amark[j], half, geo,
+                   lpc + (size_t)j * (size_t)order) != 0) {
             free(lpc); free(res); free(acc); free(wsum);
             return -1;
         }
@@ -283,9 +317,9 @@ static int warp_unit_lp(int16_t *buf, size_t n, const int32_t *amark, int m,
         }
     }
     for (int32_t i = 0; i < N; ++i) {
-        const double *a = lpc + (size_t)own[i] * LP_ORDER;
+        const double *a = lpc + (size_t)own[i] * (size_t)order;
         double e = (double)buf[i];
-        for (int k = 0; k < LP_ORDER; ++k)
+        for (int k = 0; k < order; ++k)
             if (i - k - 1 >= 0) e -= a[k] * (double)buf[i - k - 1];
         res[i] = e;
     }
@@ -299,8 +333,8 @@ static int warp_unit_lp(int16_t *buf, size_t n, const int32_t *amark, int m,
             llabs((long long)amark[jj + 1] - (long long)t) <
             llabs((long long)amark[jj] - (long long)t)) ++jj;
         double p_in = (double)space[jj];
-        if (p_in < MIN_PERIOD) p_in = MIN_PERIOD;
-        if (p_in > MAX_PERIOD) p_in = MAX_PERIOD;
+        if (p_in < geo->min_p) p_in = geo->min_p;
+        if (p_in > geo->max_p) p_in = geo->max_p;
         int L = (int)p_in;
         if (jj == m - 1 && t > (double)amark[m - 1] + 0.5) break;
         int32_t c_in = amark[jj];
@@ -326,9 +360,9 @@ static int warp_unit_lp(int16_t *buf, size_t n, const int32_t *amark, int m,
     /* Synthesis filter, same coefficients, same time axis. */
     double *out = acc;
     for (int32_t i = 0; i < N; ++i) {
-        const double *a = lpc + (size_t)own[i] * LP_ORDER;
+        const double *a = lpc + (size_t)own[i] * (size_t)order;
         double y = res[i];
-        for (int k = 0; k < LP_ORDER; ++k)
+        for (int k = 0; k < order; ++k)
             if (i - k - 1 >= 0) y += a[k] * out[i - k - 1];
         if (!(y > -1e7 && y < 1e7)) {
             free(lpc); free(res); free(acc); free(wsum); free(own);
@@ -386,17 +420,20 @@ int spfy_prosody_lp_roundtrip(int16_t *buf, size_t n,
     }
     if (m < 2) { free(amark); return -1; }
 
-    double *lpc = (double *)calloc((size_t)m * LP_ORDER, sizeof *lpc);
+    const psola_geom_t geo = psola_geom(8000);
+    const int order = geo.order;
+    double *lpc = (double *)calloc((size_t)m * (size_t)order, sizeof *lpc);
     double *res = (double *)calloc(n, sizeof *res);
     int32_t *own = (int32_t *)malloc(n * sizeof *own);
     if (!lpc || !res || !own) {
         free(amark); free(lpc); free(res); free(own); return -1;
     }
     for (int j = 0; j < m; ++j) {
-        int32_t half = (j + 1 < m) ? amark[j + 1] - amark[j] : MIN_PERIOD;
-        if (half < MIN_PERIOD) half = MIN_PERIOD;
-        if (half > MAX_PERIOD) half = MAX_PERIOD;
-        if (lp_fit(buf, N, amark[j], half, lpc + (size_t)j * LP_ORDER) != 0) {
+        int32_t half = (j + 1 < m) ? amark[j + 1] - amark[j] : geo.min_p;
+        if (half < geo.min_p) half = geo.min_p;
+        if (half > geo.max_p) half = geo.max_p;
+        if (lp_fit(buf, N, amark[j], half, &geo,
+                   lpc + (size_t)j * (size_t)order) != 0) {
             free(amark); free(lpc); free(res); free(own); return -1;
         }
     }
@@ -409,18 +446,18 @@ int spfy_prosody_lp_roundtrip(int16_t *buf, size_t n,
         }
     }
     for (int32_t i = 0; i < N; ++i) {
-        const double *a = lpc + (size_t)own[i] * LP_ORDER;
+        const double *a = lpc + (size_t)own[i] * (size_t)order;
         double e = (double)buf[i];
-        for (int k = 0; k < LP_ORDER; ++k)
+        for (int k = 0; k < order; ++k)
             if (i - k - 1 >= 0) e -= a[k] * (double)buf[i - k - 1];
         res[i] = e;
     }
     double *out = (double *)calloc(n, sizeof *out);
     if (!out) { free(amark); free(lpc); free(res); free(own); return -1; }
     for (int32_t i = 0; i < N; ++i) {
-        const double *a = lpc + (size_t)own[i] * LP_ORDER;
+        const double *a = lpc + (size_t)own[i] * (size_t)order;
         double y = res[i];
-        for (int k = 0; k < LP_ORDER; ++k)
+        for (int k = 0; k < order; ++k)
             if (i - k - 1 >= 0) y += a[k] * out[i - k - 1];
         out[i] = y;
     }
@@ -498,6 +535,8 @@ int spfy_prosody_warp_unit(int16_t *buf, size_t n,
         ratio[i] = r;
     }
 
+    const psola_geom_t geo = psola_geom(sample_rate);
+
     /* Local inter-mark spacing. */
     int32_t *space = (int32_t *)malloc((size_t)m * sizeof *space);
     if (!space) {
@@ -506,7 +545,7 @@ int spfy_prosody_warp_unit(int16_t *buf, size_t n,
     }
     for (int i = 0; i < m; ++i) {
         int32_t d = (i + 1 < m) ? (amark[i + 1] - amark[i])
-                                : (m >= 2 ? amark[i] - amark[i - 1] : MIN_PERIOD);
+                                : (m >= 2 ? amark[i] - amark[i - 1] : geo.min_p);
         if (d < 1) d = 1;
         space[i] = d;
     }
@@ -523,7 +562,7 @@ int spfy_prosody_warp_unit(int16_t *buf, size_t n,
                 if (ratio[i] != 1.0) { any = 1; break; }
             if (any) {
                 int lp_rc = warp_unit_lp(buf, n, amark, m, space, ratio,
-                                         level);
+                                         level, &geo);
                 /* A SILENT fallback rate is the thing to be afraid of here:
                  * if a third of units quietly used TD instead, the render
                  * is a mixture and "LP fixed it" would be half true. */
@@ -557,8 +596,8 @@ int spfy_prosody_warp_unit(int16_t *buf, size_t n,
             ++jj;
 
         double p_in = (double)space[jj];
-        if (p_in < MIN_PERIOD) p_in = MIN_PERIOD;
-        if (p_in > MAX_PERIOD) p_in = MAX_PERIOD;
+        if (p_in < geo.min_p) p_in = geo.min_p;
+        if (p_in > geo.max_p) p_in = geo.max_p;
         int L = (int)p_in;
 
         /* Past the final analysis mark there is nothing left to read: the
@@ -586,8 +625,8 @@ int spfy_prosody_warp_unit(int16_t *buf, size_t n,
                 if (alpha < 0.0) alpha = 0.0;
                 if (alpha > 1.0) alpha = 1.0;
                 int32_t sp = space[j];
-                if (sp < MIN_PERIOD) sp = MIN_PERIOD;
-                if (sp > MAX_PERIOD) sp = MAX_PERIOD;
+                if (sp < geo.min_p) sp = geo.min_p;
+                if (sp > geo.max_p) sp = geo.max_p;
                 c_in  = amark[j];
                 c_in2 = amark[j + 1];
                 L     = (int)sp;

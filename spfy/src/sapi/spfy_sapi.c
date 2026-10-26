@@ -5,6 +5,7 @@
 #define INITGUID 1
 #include "sapiddk_min.h"
 #include "sapi_phone_table.h"
+#include "sapi_frag_merge.h"
 #include "spfy_synth_lib.h"
 #include "embedded_assets.h"
 #include "env.h"
@@ -467,6 +468,55 @@ static int speak_one_frag_text(SpfyEngineImpl *impl,
     return rc;
 }
 
+/* Synth a run of `n` fragments (sapi_frag_merge.h) as one utterance. Volume
+ * travels inline as \!vp, so the sink only applies the host's base volume. */
+static int speak_run_text(SpfyEngineImpl *impl, const SPVTEXTFRAG *f, int n,
+                          float base_gain, sapi_sink_ctx_t *sink_ctx,
+                          sapi_word_ctx_t *wc)
+{
+    sapi_merged_t m;
+    if (!sapi_merge_frags(f, n, &m)) return SPFY_E_NOMEM;
+
+    ULONG *off = NULL, *len = NULL, *ss = NULL, sn = 0;
+    ULONG wn = scan_word_positions(m.wtext, m.wlen, &off, &len, &ss, &sn);
+    for (ULONG i = 0; i < wn; ++i) off[i] = sapi_merged_src_offset(&m, off[i]);
+
+    wc->word_offsets    = off;
+    wc->word_lens       = len;
+    wc->word_count      = wn;
+    wc->fired           = 0;
+    wc->sentence_starts = ss;
+    wc->sentence_count  = sn;
+    wc->sentence_fired  = 0;
+    wc->frag_text_base  = 0;
+    wc->frag_audio_base = sink_ctx->cum_samples;
+    sink_ctx->volume_gain = base_gain;
+
+    spfy_synth_callbacks_t cb = {0};
+    cb.word_cb = sapi_word_event;
+    cb.ctx     = wc;
+
+    spfy_wav_writer_t sink = {0};
+    int rc = spfy_wav_open_callback(&sink, sapi_sink_write, sink_ctx,
+                                    impl->voice.vdb.sample_rate);
+    if (rc == SPFY_OK) {
+        spfy_synth_stats_t stats = {0};
+        rc = spfy_synth_to_sink(&impl->voice, m.u8, &sink, &cb, &stats);
+    }
+    spfy_wav_close(&sink);
+    if (SAPI_NEED_BUFFER(sink_ctx) && sink_ctx->psola_n > 0) {
+        sapi_psola_flush(sink_ctx);
+    }
+    if (sink_ctx->dbg_fp) {
+        fprintf(sink_ctx->dbg_fp, "[run of %d frags] text=\"%s\" rc=%d\n",
+                n, m.u8, rc);
+        fflush(sink_ctx->dbg_fp);
+    }
+    sapi_merged_free(&m);
+    free(off); free(len); free(ss);
+    return rc;
+}
+
 static HRESULT STDMETHODCALLTYPE
 tts_Speak(ISpTTSEngine *This, DWORD dwSpeakFlags, REFGUID rguidFormatId,
           const WAVEFORMATEX *pWaveFormatEx,
@@ -580,7 +630,9 @@ tts_Speak(ISpTTSEngine *This, DWORD dwSpeakFlags, REFGUID rguidFormatId,
     sink_ctx.dbg_fp = dbg;
     HRESULT hr = S_OK;
 
-    /* Walk the fragment list. */
+    /* Walk the fragment list; runs of mergeable fragments are one synth call
+     * (sapi_frag_merge.h). */
+    int merge = !spfy_env("SPFY_SAPI_NO_MERGE");
     int frag_idx = 0;
     for (const SPVTEXTFRAG *f = pTextFragList;
          f && !sink_ctx.abort; f = f->pNext, ++frag_idx) {
@@ -642,7 +694,17 @@ tts_Speak(ISpTTSEngine *This, DWORD dwSpeakFlags, REFGUID rguidFormatId,
                 wev.lParam = (LPARAM)f->ulTextSrcOffset;
                 ISpTTSEngineSite_AddEvents(pOutputSite, &wev, 1);
             }
-            int rc = speak_one_frag_text(impl, f, &sink_ctx, &word_ctx);
+            int run = sapi_frag_run_length(f, merge);
+            int rc;
+            if (run > 1) {
+                rc = speak_run_text(impl, f, run,
+                                    (float)site_base_vol / 100.0f,
+                                    &sink_ctx, &word_ctx);
+                for (int k = 1; k < run; ++k) f = f->pNext;
+                frag_idx += run - 1;
+            } else {
+                rc = speak_one_frag_text(impl, f, &sink_ctx, &word_ctx);
+            }
             if (rc != SPFY_OK && !sink_ctx.abort) {
                 hr = E_FAIL;
             }

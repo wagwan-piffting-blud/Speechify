@@ -1,5 +1,11 @@
 # Speechify/spfy Changelog
 
+## 2026-10-26
+
+- **SAPI markup no longer splits a sentence in two.** With SAPI parsing the XML, every tag that changes the voice state (volume, emphasis, spelling) hands the engine a separate piece of text, and the SAPI DLLs spoke each piece as its own sentence. `<volume level="0">A...</volume>The National Weather Service in Paducah has issued a` came out with "The National Weather Service" starting over as a new sentence, where the original Speechify reads it as one. Both SAPI DLLs now speak consecutive pieces as one utterance, carrying the volume changes inline, and SAPI word events still point at the right characters. Rate and pitch changes, `<silence>`, `<bookmark>` and `<pron>` still start a new piece. `SPFY_SAPI_NO_MERGE=1` restores the old behavior. Thanks to GitHub user @InternOfCEOs for reporting this issue.
+
+---
+
 ## 2026-10-20
 
 - **Yet another edge-case fix for the spfy engine.** Apparently rate tags were causing some trouble with certain phrases, so the engine was producing 65535 ms of silence in the middle of a word/phrase because of a buffer overflow inside a certain unit of speech for Tom specifically. This has been fixed, and the engine now produces correct output for all tested phrases with rate tags. A regression test has been added to ensure that this issue does not occur again in the future.
