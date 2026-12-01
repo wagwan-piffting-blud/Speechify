@@ -5,9 +5,9 @@ outputs (DLL via spfy_fe_host_dump, in-house via spfy_fe_text2tagged),
 parse them structurally, and bucket divergences by category.
 
 Output:
-  c:/tmp/fe_diff/raw/<phrase_id>.{dll,internal}.txt   raw tagged streams
-  c:/tmp/fe_diff/categories.csv                       per-phrase pattern counts
-  c:/tmp/fe_diff/top_patterns.txt                     ranked list of mismatch
+  /home/wags/ctmp/fe_diff/raw/<phrase_id>.{dll,internal}.txt   raw tagged streams
+  /home/wags/ctmp/fe_diff/categories.csv                       per-phrase pattern counts
+  /home/wags/ctmp/fe_diff/top_patterns.txt                     ranked list of mismatch
                                                       patterns across the corpus
 
 Usage:
@@ -35,14 +35,14 @@ DEFAULT_VCF    = REPO.parent / "Speechify" / "en-US" / "tom" / "tom.vcf"
 # Both binaries are ours and build on every platform, so don't hard-code a
 # Windows build dir or a .exe suffix. Override the location with
 # SPFY_BUILD_DIR (e.g. SPFY_BUILD_DIR=~/spfy_build on macOS).
-_DEFAULT_BUILD = (r"C:\tmp\spfy_build32" if os.name == "nt"
+_DEFAULT_BUILD = (r"/home/wags/ctmp/spfy_build32" if os.name == "nt"
                   else str(Path(tempfile.gettempdir()) / "spfy_build"))
 BUILD_DIR = Path(os.environ.get("SPFY_BUILD_DIR", _DEFAULT_BUILD))
 _EXE = ".exe" if os.name == "nt" else ""
 INTERNAL_EXE = BUILD_DIR / "src" / "cli" / f"spfy_fe_text2tagged{_EXE}"
 DLL_EXE      = BUILD_DIR / "src" / "cli" / f"spfy_fe_host_dump{_EXE}"
 
-OUT_DIR = Path(r"c:\tmp\fe_diff")
+OUT_DIR = Path(r"/home/wags/ctmp/fe_diff")
 RAW_DIR = OUT_DIR / "raw"
 
 

@@ -8,7 +8,7 @@
  *
  * Goal: determine what (sVar1, sVar2) pairs are produced by a known input
  * phrase. Combined with the static decode of the 287-record dispatch table
- * (c:/tmp/fe_lts_dispatch.json) this gives ground-truth for every step of
+ * (/home/wags/ctmp/fe_lts_dispatch.json) this gives ground-truth for every step of
  * the upstream input-stream encoding.
  *
  * Dispatcher signature (decompiled):

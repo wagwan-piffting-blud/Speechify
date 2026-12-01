@@ -129,7 +129,7 @@ int spfy_derive_slice_ctx(const spfy_slot_tree_t *tree,
 }
 
 /* Decoded + validated bit-exact (822/822 halfphone slots over 30-text
- * corpus) by `c:/tmp/verify_q345_kernels.py` against the captured
+ * corpus) by `/home/wags/ctmp/verify_q345_kernels.py` against the captured
  * `cart_walker_args` trace. */
 
 uint32_t spfy_cart_feature_q3(uint32_t       ctx1,
@@ -224,7 +224,7 @@ int spfy_derive_q5_table(const spfy_slot_tree_t *tree,
 }
 
 /*
- * Port of `c:/tmp/sp_target_full.py` populator chain. Validated bit-
+ * Port of `/home/wags/ctmp/sp_target_full.py` populator chain. Validated bit-
  * exact 822/822 against captured `inner_scorer.sp_target` on the
  * 30-text corpus. See build_graph.h for the SP_target -> q_type and
  * matrix-row mapping.

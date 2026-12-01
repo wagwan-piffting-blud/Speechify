@@ -1,0 +1,11 @@
+# Pass-2 analysis env for reveng/spfy4 tools.
+# Deliberately NO librosa/numba — they hard-deadlocked on this Windows host
+# (0% CPU import/JIT stall). F0 via pyworld; everything else numpy/scipy.
+# Set up:  python3 -m venv /home/wags/.venvs/speechify
+#          /home/wags/.venvs/speechify/bin/python -m pip install -r requirements.txt
+numpy
+scipy
+soundfile
+pyworld
+matplotlib
+tqdm

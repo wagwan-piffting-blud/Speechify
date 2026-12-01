@@ -16,6 +16,15 @@ int spfy_prosody_warp_unit(int16_t *buf, size_t n,
                            const float *target_hz,
                            float max_semitones, int sample_rate);
 
+/* Warp `in` (n_in samples) into `out` (n_out samples): pitch as above, and the
+ * span between the first and last mark time-scaled pitch-synchronously so the
+ * whole comes out n_out long. Head and tail keep their length. -1 = no
+ * usable marks, `out` untouched. */
+int spfy_prosody_warp_stretch(const int16_t *in, size_t n_in,
+                              const int16_t *periods, int n_marks,
+                              const float *target_hz, float max_semitones,
+                              int sample_rate, int16_t *out, size_t n_out);
+
 /* Limit a pitch ratio to +-max_st semitones. */
 double spfy_prosody_limit_ratio(double r, double max_st, int soft);
 

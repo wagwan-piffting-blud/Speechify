@@ -11,9 +11,9 @@ far up the tree the repository root sits.
 Every machine-specific location is an environment variable with a default, so
 nothing here needs editing to run somewhere else:
 
-    SPFY4_SCRATCH   working directory for build arms      (default C:\\tmp)
+    SPFY4_SCRATCH   working directory for build arms      (default /home/wags/ctmp)
     SPFY4_BUILD     the built spfy CLI tree               (default <scratch>\\spfy_build32)
-    SPFY4_CRS       the audio archive, if you have one    (default D:\\__crs)
+    SPFY4_CRS       the audio archive, if you have one    (default /mnt/d/__crs)
 
 `python paths.py` prints which anchors actually resolve on this machine. Run it
 first if a tool cannot find something.
@@ -32,13 +32,13 @@ def _env(name, default):
     return Path(v) if v else Path(default)
 
 
-SCRATCH = _env("SPFY4_SCRATCH", r"C:\tmp")
-CRS = _env("SPFY4_CRS", r"D:\__crs")
-BUILD = _env("SPFY4_BUILD", SCRATCH / "spfy_build32")
+SCRATCH = _env("SPFY4_SCRATCH", r"/home/wags/ctmp")
+CRS = _env("SPFY4_CRS", r"/mnt/d/__crs")
+BUILD = _env("SPFY4_BUILD", SCRATCH / "spfy_build_linux32")
 
-SYNTH_EXE = BUILD / "src" / "cli" / "spfy_synth.exe"
-VB_BUILD_EXE = BUILD / "src" / "cli" / "spfy_vb_build.exe"
-VB_VERIFY_EXE = BUILD / "src" / "cli" / "spfy_vb_verify.exe"
+SYNTH_EXE = BUILD / "src" / "cli" / "spfy_synth"
+VB_BUILD_EXE = BUILD / "src" / "cli" / "spfy_vb_build"
+VB_VERIFY_EXE = BUILD / "src" / "cli" / "spfy_vb_verify"
 
 # ⚠ Names the originals export that have no meaning outside the wayback corpus
 # tools. They are defined so an unmodified copied tool still imports; a tool

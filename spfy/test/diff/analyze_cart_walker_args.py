@@ -34,7 +34,7 @@ Usage:
       --cart-walks       spfy/test/oracle/traces/cart_walks \\
       --cart-walker-args spfy/test/oracle/traces/cart_walker_args \\
       --fe-tree          spfy/test/oracle/traces/fe_tree \\
-      --out              c:/tmp/spfy_qtype_kernel_data.csv
+      --out              /home/wags/ctmp/spfy_qtype_kernel_data.csv
 """
 
 from __future__ import annotations

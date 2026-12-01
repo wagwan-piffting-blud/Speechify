@@ -406,6 +406,7 @@ def run_one_multi(args):
     env = os.environ.copy()
     env["SPFY_SYNTH_DEBUG"] = "1"
     env["SPFY_DUMP_PATH"]   = "1"
+    env["SPFY_2_MODE"]      = "0"
     env.pop("SPFY_FIRST_PHRASE_ONLY", None)
     env.pop("SPFY_FE_HOST_PHRASE_MERGE", None)
     t0 = time.time()
@@ -546,7 +547,7 @@ def main() -> int:
     ap.add_argument("--quiet", action="store_true")
     # Platform-agnostic scratch dir: gettempdir() honours TMPDIR (macOS /
     # Linux) and TEMP/TMP (Windows), falling back to the right OS default.
-    # It used to read TEMP with a literal "c:/tmp" fallback, which silently
+    # It used to read TEMP with a literal "/home/wags/ctmp" fallback, which silently
     # handed every worker an unwritable path on macOS/Linux -- the synth
     # loaded the voice, then failed writing its WAV and exited 1.
     ap.add_argument("--tmpdir", default=tempfile.gettempdir())

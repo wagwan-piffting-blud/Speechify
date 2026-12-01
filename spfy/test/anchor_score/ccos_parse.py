@@ -7,7 +7,7 @@ import struct
 import sys
 import os
 
-sys.path.insert(0, "c:/tmp")
+sys.path.insert(0, "/home/wags/ctmp")
 import cklx_ckls_parse as parser  # noqa: E402
 
 SLOT_SCALE_LEFT  = (0.2, 1.0, 0.5, 0.1)

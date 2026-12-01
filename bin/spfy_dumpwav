@@ -1,0 +1,4 @@
+#!/bin/sh
+# Linux entry point for the vendor oracle client: runs spfy_dumpwav.exe (SWItts client of Speechify.exe) under wine.
+# Linux absolute paths in arguments work as-is (wine maps / to Z:).
+exec env WINEDEBUG="${WINEDEBUG:--all}" wine "$(dirname "$(readlink -f "$0")")/spfy_dumpwav.exe" "$@"

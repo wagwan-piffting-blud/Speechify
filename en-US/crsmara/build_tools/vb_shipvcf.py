@@ -14,7 +14,7 @@ environment, which is not something a user of the voice will have set.
 ⚠ Additions are limited to `vcf_variant.ATTESTED_ADDITIONS` -- a key is only
 addable when a real voice file or the engine binary is the evidence for it.
 
-    py vb_shipvcf.py --in  C:\\tmp\\crsmara_px2Ow\\crsmara.vcf \\
+    py vb_shipvcf.py --in  /home/wags/ctmp/crsmara_px2Ow/crsmara.vcf \\
                      --out en-US\\crsmara\\crsmara.vcf \\
                      --set MISSING_JOIN_COST=1.0
 """

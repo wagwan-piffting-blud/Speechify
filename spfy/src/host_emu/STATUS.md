@@ -29,7 +29,7 @@ Windows / Android arm64 / WASM run:
 
 ## Phase 4a - Android (all 4 ABIs)
 
-`D:\Android\Spfy\app\src\main\cpp\CMakeLists.txt` compiles the engine
+`/mnt/d/Android/Spfy/app/src/main/cpp/CMakeLists.txt` compiles the engine
 straight out of this repo - `add_subdirectory` per module, plus inline
 `spfy_fe` / `spfy_synth_lib` targets, exactly as `spfy/wasm/` does. The
 repo path arrives as `-DSPFY_ROOT`, which `app/build.gradle.kts` reads

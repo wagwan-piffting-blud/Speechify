@@ -10,8 +10,8 @@ import json, subprocess, time, sys, importlib.util
 from pathlib import Path
 import os
 
-JSONL = "c:/tmp/fe_dict.jsonl"
-EXE = os.path.expanduser("~/Documents/Speechify/bin/spfy_dumpwav.exe")
+JSONL = "/home/wags/ctmp/fe_dict.jsonl"
+EXE = os.path.expanduser("~/Documents/Speechify/bin/spfy_dumpwav")
 SMALL_BATCH = 10
 
 # Reuse parser from the main bake script.

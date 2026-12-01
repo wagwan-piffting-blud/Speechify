@@ -41,7 +41,7 @@ except ImportError:
 PROJECT_ROOT  = Path(__file__).resolve().parents[3]
 DEFAULT_CORPUS = Path(__file__).resolve().with_name("corpus.jsonl")
 DEFAULT_OUT    = Path(__file__).resolve().parent.parent / "oracle" / "traces"
-DEFAULT_DUMPWAV = PROJECT_ROOT / "bin" / "spfy_dumpwav.exe"
+DEFAULT_DUMPWAV = PROJECT_ROOT / "bin" / "spfy_dumpwav"
 HOOK_DIR = PROJECT_ROOT / "viz" / "frida_hooks"
 TARGET = "Speechify.exe"
 
@@ -357,7 +357,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--dumpwav", type=Path, default=DEFAULT_DUMPWAV)
     ap.add_argument("--filter",  default=None,
                     help="regex applied to entry id; only matching entries are run")
-    ap.add_argument("--scratch", type=Path, default=Path("C:/tmp/spfy_frida_wavs"),
+    ap.add_argument("--scratch", type=Path, default=Path("/home/wags/ctmp/spfy_frida_wavs"),
                     help="throwaway dir for synthesis output WAVs")
     ap.add_argument("--quiet-rpc", action="store_true",
                     help="suppress RPC failure warnings during reset/flush")

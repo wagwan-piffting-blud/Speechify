@@ -30,9 +30,9 @@ to back, so chunk_base_ms = (offs[chunk] - offs[first chunk of stem]) / 8. That
 holds for an UNCOMPRESSED source voice; deriving spans from an already
 compressed one would compound the rebasing.
 
-    py vb_keepspans.py --voice C:\\tmp\\crsmara_pk1618 \\
-        --picks C:\\tmp\\picks_heldout.json --floor 8 \\
-        --out C:\\tmp\\keep8.tsv
+    py vb_keepspans.py --voice /home/wags/ctmp/crsmara_pk1618 \\
+        --picks /home/wags/ctmp/picks_heldout.json --floor 8 \\
+        --out /home/wags/ctmp/keep8.tsv
 """
 import argparse
 import json

@@ -24,9 +24,13 @@
 
 set -euo pipefail
 
-SRC_DIR="$(cd "$(dirname "$0")" && pwd)/spfy"
-BUILD_DIR="${BUILD_DIR:-/tmp/spfy_build_linux32}"
-SWITTSFE_DLL="${SWITTSFE_DLL:-$(dirname "$SRC_DIR")/bin/SWIttsFe-en-US.dll}"
+SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
+BUILD_DIR="${BUILD_DIR:-/home/wags/ctmp/spfy_build_linux32}"
+# CMake embeds one SWIttsFe-<lang>.dll per language from this directory
+# (src/fe_host/CMakeLists.txt). SWITTSFE_DLL=<file> is still accepted and
+# means "the directory that file is in".
+SWITTSFE_DLL_DIR="${SWITTSFE_DLL_DIR:-${SWITTSFE_DLL:+$(dirname "$SWITTSFE_DLL")}}"
+SWITTSFE_DLL_DIR="${SWITTSFE_DLL_DIR:-$(dirname "$SRC_DIR")/bin}"
 
 case "${1:-all}" in
     clean)
@@ -42,8 +46,8 @@ case "${1:-all}" in
         ;;
 esac
 
-if [[ ! -f "$SWITTSFE_DLL" ]]; then
-    echo "FE DLL not found at $SWITTSFE_DLL - set SWITTSFE_DLL=<path>" >&2
+if [[ ! -f "$SWITTSFE_DLL_DIR/SWIttsFe-en-US.dll" ]]; then
+    echo "FE DLL not found at $SWITTSFE_DLL_DIR/SWIttsFe-en-US.dll - set SWITTSFE_DLL_DIR=<dir>" >&2
     exit 1
 fi
 
@@ -58,7 +62,7 @@ cmake -S "$SRC_DIR" -B "$BUILD_DIR" -G Ninja \
     -DSPFY_STRICT_FP=ON \
     -DSPFY_BUILD_TESTS=OFF \
     -DSPFY_FE_HOSTED=ON \
-    -DSWITTSFE_DLL="$SWITTSFE_DLL"
+    -DSWITTSFE_DLL_DIR="$SWITTSFE_DLL_DIR"
 
 if [[ "${1:-all}" == "configure" ]]; then
     echo "configured at $BUILD_DIR"

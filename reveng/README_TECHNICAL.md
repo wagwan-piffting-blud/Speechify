@@ -2577,7 +2577,7 @@ and had not been asked yet.
 protect. It reports the faulting module+offset, the registers, and
 `Process.findRangeByAddress` for each pointer register, which is what turns `esi` into "the
 37,797,888-byte cell allocation, and the read was 0x6070 past its end". Drive it with
-`C:\tmp\crashfrida.py` (one phrase) or `crashsoak.py` (walk a file until something faults).
+`/home/wags/ctmp/crashfrida.py` (one phrase) or `crashsoak.py` (walk a file until something faults).
 
 ⚠ Frida's own allocations move the heap, so a marginal overrun can stop faulting under the
 hook. Confirm from the FILE arithmetic, not from whether it reproduced.
@@ -2593,7 +2593,7 @@ byte-identical to the pre-pad files through `spfy_synth`.
 ### Validation
 
 `spfy_vb_verify` covers it, but the general lesson does not have a checker: **a container
-change wants a bare-Speechify soak, not just a verify pass.** `C:\tmp\soak.sh` fires a text
+change wants a bare-Speechify soak, not just a verify pass.** `/home/wags/ctmp/soak.sh` fires a text
 file at the server and reports any phrase after which the process is gone. Its control -- the
 pre-pad VIN through the same soak -- crashed 27 of 261 phrases where the padded one crashed 0.
 
@@ -3448,7 +3448,7 @@ whether those feature functions are reusable as-is.
 
 ### Festival 1.4.2/1.4.3 provenance sweep (MEASURED 2026-08-16)
 
-Source trees: `C:\tmp\fest\{fest1.4.2,fest1.4.3,spch1.2.2,spch1.2.3,doc1.4.2,doc1.4.3}`.
+Source trees: `/home/wags/ctmp/fest/{fest1.4.2,fest1.4.3,spch1.2.2,spch1.2.3,doc1.4.2,doc1.4.3}`.
 
 #### Runtime lineage: CLOSED
 

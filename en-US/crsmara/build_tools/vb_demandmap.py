@@ -16,9 +16,9 @@ lines the build never saw.
 map was not visited by THIS sample; on a broader sample it might be. Treat a
 zero as "unseen", not as "never".
 
-    py vb_demandmap.py --voice C:\\tmp\\crsmara_it2b18 \\
-        --texts C:\\tmp\\vocab_gap\\texts_brown.txt --skip 1000 \\
-        --out C:\\tmp\\demand_heldout.json
+    py vb_demandmap.py --voice /home/wags/ctmp/crsmara_it2b18 \\
+        --texts /home/wags/ctmp/vocab_gap/texts_brown.txt --skip 1000 \\
+        --out /home/wags/ctmp/demand_heldout.json
 """
 import argparse
 import json
@@ -43,7 +43,7 @@ for _s in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-SYNTH = r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe"
+SYNTH = r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth"
 _SLOT = re.compile(r'^\{"hp":(\d+),.*?"ctx":\[([0-9,]+)\]')
 
 

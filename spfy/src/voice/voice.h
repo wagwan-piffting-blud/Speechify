@@ -42,7 +42,20 @@ typedef struct {
      * de-obfuscates everything else): spfy_vdb_decode XORs with this. */
     uint8_t   data_xor;
     int       mapped;
+    /* SPZ storage (fmt tag SPFY_VDB_TAG_SPZ, ours, never vendor): the data
+     * chunk is "SPZ1" (u32 n, u32 pcm_bytes) or "SPZ2" (u32 n, u32 pcm_bytes,
+     * u32 qstep), then n x (u32 off, u32 len), then the coded entries. indx
+     * offsets stay PCM16 byte offsets, so data_n is pcm_bytes and every
+     * caller's arithmetic is unchanged; an entry is decoded the first time it
+     * is read (spfy_vdb_decode). */
+    const uint8_t *spz_tab;
+    const uint8_t *spz_blobs;
+    uint32_t       spz_n;
+    uint32_t       spz_qstep;
+    int16_t      **spz_cache;
 } spfy_vdb_t;
+
+#define SPFY_VDB_TAG_SPZ 0x535Au
 
 typedef struct spfy_vcf_kv {
     char            *key;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vcf_editor -- a drag-and-drop GUI for Speechify/RealSpeak .vcf voice configs.
+"""vcf_editor -- a drag-and-drop GUI for Speechify .vcf voice configs.
 
 A VCF is a 2:1 NIBBLE cipher, not XOR: every plaintext byte becomes two bytes,
 high nibble then low, through a 16-entry table. So it cannot be opened in a
@@ -32,6 +32,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 import sys
 import traceback
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -54,7 +55,7 @@ except ImportError:
     raise
 
 try:
-    from tkinterdnd2 import DND_FILES, TkinterDnD
+    from tkinterdnd2 import DND_FILES, DND_TEXT, TkinterDnD
     HAVE_DND = True
 except ImportError:
     HAVE_DND = False
@@ -90,6 +91,18 @@ def parse_drop(data):
     if buf:
         out.append(buf)
     return [p for p in out if p]
+
+
+def parse_text_drop(data):
+    """DND_Text drops carry newline-separated paths or file:// URIs."""
+    out = []
+    for line in data.splitlines():
+        line = line.strip()
+        if line.startswith("file://"):
+            line = unquote(urlparse(line).path)
+        if line:
+            out.append(line)
+    return out
 
 
 class Editor:
@@ -167,7 +180,9 @@ class Editor:
         sb.pack(side="right", fill="y")
         # Wheel scrolling has to be bound on the toplevel: the canvas only
         # receives it while the pointer is over empty space, not over a row.
-        self.root.bind_all("<MouseWheel>", self._wheel)
+        # X11 Tk 8.6 reports the wheel as buttons 4/5, never <MouseWheel>.
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.root.bind_all(seq, self._wheel)
 
     def _build_footer(self):
         foot = tk.Frame(self.root, bg=BG)
@@ -205,21 +220,34 @@ class Editor:
     def _wire_dnd(self):
         if not HAVE_DND:
             return
-        self.root.drop_target_register(DND_FILES)
-        self.root.dnd_bind("<<Drop>>", self._on_drop)
+        # Electron apps (VS Code) offer no text/uri-list, only text/plain
+        # paths, so DND_Files alone refuses their drags.
+        self.root.drop_target_register(DND_FILES, DND_TEXT)
+        self.root.dnd_bind("<<Drop:DND_Files>>",
+                           lambda ev: self._on_drop(parse_drop(ev.data)))
+        self.root.dnd_bind("<<Drop:DND_Text>>",
+                           lambda ev: self._on_drop(parse_text_drop(ev.data)))
 
     # ---------------- events ----------------
 
     def _wheel(self, ev):
-        self.canvas.yview_scroll(int(-ev.delta / 120), "units")
+        if ev.num == 4:
+            step = -1
+        elif ev.num == 5:
+            step = 1
+        else:
+            step = int(-ev.delta / 120)
+        self.canvas.yview_scroll(step, "units")
 
-    def _on_drop(self, ev):
-        paths = parse_drop(ev.data)
+    def _on_drop(self, paths):
         if not paths:
             return
         p = Path(paths[0])
         if p.suffix.lower() != ".vcf":
             self._set_status(f"{p.name} is not a .vcf", error=True)
+            return
+        if not p.is_file():
+            self._set_status(f"{p} not found", error=True)
             return
         self.load(p)
 

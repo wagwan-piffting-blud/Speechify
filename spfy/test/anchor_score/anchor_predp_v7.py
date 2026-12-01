@@ -11,7 +11,7 @@ def _f32(x):
     """Round a Python float to nearest float32 - engine uses 32-bit floats
     throughout the cost path; this matches its accumulator precision."""
     return struct.unpack("<f", struct.pack("<f", float(x)))[0]
-sys.path.insert(0, "c:/tmp")
+sys.path.insert(0, "/home/wags/ctmp")
 import cklx_ckls_parse as parser  # noqa: E402
 import ccos_parse  # noqa: E402
 import vcf_parse  # noqa: E402

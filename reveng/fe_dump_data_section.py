@@ -16,7 +16,7 @@ Usage:
         --section .data \
         --out spfy/data/fe_data_section.bin
 
-Default output: c:/tmp/fe_data_section.bin (1.1 MB for Tom's en-US FE).
+Default output: /home/wags/ctmp/fe_data_section.bin (1.1 MB for Tom's en-US FE).
 """
 
 import argparse
@@ -57,8 +57,8 @@ def main():
                     help="Path to SWIttsFe-en-US.dll (or any PE)")
     ap.add_argument("--section", default=".data",
                     help="Section name to dump (default: .data)")
-    ap.add_argument("--out", default="c:/tmp/fe_data_section.bin",
-                    help="Output path (default: c:/tmp/fe_data_section.bin)")
+    ap.add_argument("--out", default="/home/wags/ctmp/fe_data_section.bin",
+                    help="Output path (default: /home/wags/ctmp/fe_data_section.bin)")
     ap.add_argument("--list", action="store_true",
                     help="List sections and exit (no dump)")
     args = ap.parse_args()

@@ -27,17 +27,17 @@ here, change it there too, or the two will drift.
 
 Python 3.12 with `numpy`. From `en-US/crsmara/`:
 
-```powershell
-python build_tools\paths.py          # what resolves on this machine
-python build_tools\vb_keepspans.py --help
+```sh
+python3 build_tools/paths.py          # what resolves on this machine
+python3 build_tools/vb_keepspans.py --help
 ```
 
 Machine-specific locations are environment variables with defaults, so no file
 here needs editing:
 
-    SPFY4_SCRATCH   working directory for build arms      default C:\tmp
+    SPFY4_SCRATCH   working directory for build arms      default /home/wags/ctmp
     SPFY4_BUILD     the built spfy CLI tree               default <scratch>\spfy_build32
-    SPFY4_CRS       the audio archive, if you have one    default D:\__crs
+    SPFY4_CRS       the audio archive, if you have one    default /mnt/d/__crs
 
 ## data/
 

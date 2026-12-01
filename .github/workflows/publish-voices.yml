@@ -34,6 +34,14 @@
 # installed voice reports as its version. This workflow does NOT commit that
 # back to the repo -- run the packer locally and commit the voice.json files
 # with the voice data, so the tree and the published catalog agree.
+#
+# ⚠ THE 16 kHz BANKS AND THE SPEECHIFY 2 MODELS ARE GIT LFS FILES
+# (<id>16.vdb, <id>.s215: over GitHub's 100 MiB per-file limit). The checkout
+# below asks for them (`lfs: true`), about 1.1 GiB of LFS bandwidth per run,
+# so tom, tomnoaa, crysmara and mikecraig are packed whole. Without LFS the
+# runner would hold pointer files; pack_voices.py treats a pointer as "not
+# here" and then carries the voice's published zip forward (or leaves a
+# never-published voice out) instead of publishing it without its model.
 
 name: Publish voices
 
@@ -79,6 +87,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          # The 16 kHz banks and the Speechify 2 models (see the header).
+          lfs: true
           # The voice tree is most of this repo's ~2.6 GB. Nothing here needs
           # spfy/src, reveng/ or demos/, so take the language folders, the
           # packer, and the one module it imports its identity rules from.
@@ -144,12 +154,18 @@ jobs:
         run: |
           set -eu
           mkdir -p extzips
-          ids="$(python3 -c "import json,sys; d=json.load(open('installer/updates/external_voices.json')); print(' '.join(v['id'] for v in d.get('voices', [])))")"
-          for id in $ids; do
-            echo "fetching published zip for $id"
+          # Every voice this checkout cannot pack, by the exact asset name the
+          # catalog records: the externals (Paulina), and any voice published
+          # with a 16 kHz bank or a Speechify 2 model whose LFS files did not
+          # arrive (pointers only): the runner then holds part of the voice
+          # and pack_voices.py carries its published zip forward.
+          python3 installer/updates/pack_voices.py --out dist --list-carried \
+            | grep -E '^[A-Za-z0-9._-]+\.zip$' > carried.txt || true
+          while IFS= read -r z; do
+            echo "fetching published zip $z"
             gh release download voices --repo "$GITHUB_REPOSITORY" \
-              --pattern "$id-*.zip" --dir extzips --clobber
-          done
+              --pattern "$z" --dir extzips --clobber
+          done < carried.txt
           ls -la extzips/ || true
 
       - name: Pack

@@ -2,11 +2,16 @@
 
 const API = '';  // same origin
 
+function currentVoice() {
+    return document.getElementById('voice-select').value || 'en-US/tom';
+}
+
+function withVoice(path) {
+    return `${API}${path}${path.includes('?') ? '&' : '?'}voice=${encodeURIComponent(currentVoice())}`;
+}
+
 async function api(path, opts) {
-    const voice = document.getElementById('voice-select').value || 'tom';
-    const sep = path.includes('?') ? '&' : '?';
-    const url = `${API}${path}${sep}voice=${voice}`;
-    const resp = await fetch(url, opts);
+    const resp = await fetch(withVoice(path), opts);
     if (!resp.ok) throw new Error(`API error: ${resp.status}`);
     return resp;
 }
@@ -14,6 +19,36 @@ async function api(path, opts) {
 async function apiJson(path) {
     const resp = await api(path);
     return resp.json();
+}
+
+// like apiJson, but a 4xx answer with a JSON body is returned instead of thrown
+async function apiTry(path) {
+    const resp = await fetch(withVoice(path));
+    try { return await resp.json(); } catch (_) { return { error: `HTTP ${resp.status}` }; }
+}
+
+function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Jump box: any way of naming a unit or recording (name, uid:N, id:N, #N, a number, a word)
+async function jumpTo(q) {
+    const out = document.getElementById('jump-result');
+    q = (q || '').trim();
+    if (!q) return;
+    const data = await apiTry(`/api/resolve?q=${encodeURIComponent(q)}`);
+    const m = data.matches || [];
+    if (!m.length) { out.innerHTML = `<span class="jump-none">nothing named "${esc(q)}"</span>`; return; }
+    if (m.length === 1) { out.innerHTML = ''; openMatch(m[0]); return; }
+    out.innerHTML = m.slice(0, 12).map((x, i) =>
+        `<button class="jump-choice" data-i="${i}" title="${esc(x.label)}">${esc(x.kind.replace('_', ' '))}: ${esc(x.rec_name)}${x.uid != null ? ' u' + x.uid : ''}</button>`).join('') +
+        (m.length > 12 ? `<span class="jump-none">+${m.length - 12} more</span>` : '');
+    out.querySelectorAll('.jump-choice').forEach(b => b.addEventListener('click', () => { out.innerHTML = ''; openMatch(m[+b.dataset.i]); }));
+}
+
+function openMatch(m) {
+    if (m.kind === 'uid') openUnit(m.uid);
+    else openRecording(m.rec_name, m.uid);
 }
 
 // Tab switching with URL hash routing
@@ -34,6 +69,8 @@ function switchTab(tabId, pushState) {
     if (tabId === 'vin-explorer' && !window._vinLoaded) loadVinExplorer();
     if (tabId === 'vdb-explorer' && !window._vdbLoaded) loadVdbExplorer();
     if (tabId === 'trees' && !window._treesLoaded) loadTrees();
+    if (tabId === 'voice-files' && !window._voiceLoaded) loadVoiceFiles();
+    if (tabId === 'vcf-explorer' && !window._vcfLoaded) loadVcf();
 }
 
 document.querySelectorAll('#tabs .tab').forEach(btn => {
@@ -60,65 +97,53 @@ async function loadVoices() {
     const sel = document.getElementById('voice-select');
     const info = document.getElementById('voice-info');
     sel.innerHTML = '';
-    voices.forEach(v => {
-        const opt = document.createElement('option');
-        opt.value = v.name;
-        opt.textContent = v.name;
-        sel.appendChild(opt);
+    // one group per language folder (en-US, es-MX, fr-CA, ...)
+    const byLang = {};
+    voices.forEach(v => (byLang[v.lang] = byLang[v.lang] || []).push(v));
+    Object.keys(byLang).sort().forEach(lang => {
+        const og = document.createElement('optgroup');
+        og.label = lang;
+        byLang[lang].forEach(v => {
+            const opt = document.createElement('option');
+            opt.value = v.id;
+            opt.textContent = v.name;
+            og.appendChild(opt);
+        });
+        sel.appendChild(og);
     });
 
-    // Sync initial selection with whatever SWIttsConfig.xml currently points at
     let current = null;
     try {
         const cur = await fetch('/api/voices/current').then(r => r.json());
         current = cur && cur.voice;
     } catch (_) { /* ignore */ }
-    if (current && sel.querySelector(`option[value="${current}"]`)) {
-        sel.value = current;
-    } else if (sel.querySelector('option[value="tom"]')) {
-        sel.value = 'tom';
-    }
-    sel.dataset.lastValue = sel.value;
-    if (info) info.textContent = `active: ${sel.value}`;
+    const fromUrl = new URLSearchParams(location.search).get('voice');
+    const want = [fromUrl, current, 'en-US/tom'].find(x => x && sel.querySelector(`option[value="${x}"]`));
+    if (want) sel.value = want;
 
-    sel.addEventListener('change', async () => {
-        const newVoice = sel.value;
-        const prev = sel.dataset.lastValue || 'tom';
-        sel.disabled = true;
-        if (info) info.textContent = `switching to ${newVoice}\u2026`;
-        AudioMgr.stopAll();
+    async function describe() {
+        if (!info) return;
         try {
-            const resp = await fetch('/api/voices/select', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: newVoice }),
-            });
-            const data = await resp.json();
-            if (!resp.ok || data.error) {
-                throw new Error(data.error || `HTTP ${resp.status}`);
-            }
-            sel.dataset.lastValue = newVoice;
-            if (info) {
-                const restarted = data.restart && data.restart.attached;
-                info.textContent = restarted
-                    ? `active: ${newVoice} (Speechify re-attached)`
-                    : `active: ${newVoice}`;
-            }
-        } catch (e) {
-            if (info) info.textContent = `error: ${e.message}`;
-            sel.value = prev;  // revert dropdown
-            sel.disabled = false;
-            return;
-        }
-        sel.disabled = false;
+            const o = await apiJson('/api/voice/overview');
+            info.textContent = `${o.lang} \u00b7 ${o.n_units.toLocaleString()} units \u00b7 ${o.n_recordings.toLocaleString()} recordings`;
+        } catch (e) { info.textContent = `error: ${e.message}`; }
+    }
+    describe();
 
-        // Reset loaded flags and reload current tab
-        window._vinLoaded = false;
-        window._vdbLoaded = false;
-        window._treesLoaded = false;
+    sel.addEventListener('change', () => {
+        AudioMgr.stopAll();
+        window._voiceInfo = null;
+        ['_vinLoaded', '_vdbLoaded', '_treesLoaded', '_voiceLoaded', '_vcfLoaded'].forEach(k => { window[k] = false; });
+        describe();
         const active = document.querySelector('#tabs .tab.active');
         if (active) active.click();
     });
+}
+
+// labels, half-phone names and the like for the selected voice, fetched once per voice
+async function voiceInfo() {
+    if (!window._voiceInfo) window._voiceInfo = apiJson('/api/voice/overview');
+    return window._voiceInfo;
 }
 
 // Helper: format bytes
@@ -163,9 +188,7 @@ const AudioMgr = {
         // Stop whatever else is playing
         this.stopAll();
 
-        const voice = document.getElementById('voice-select').value || 'tom';
-        const fullUrl = url + (url.includes('?') ? '&' : '?') + 'voice=' + voice;
-        const audio = new Audio(fullUrl);
+        const audio = new Audio(withVoice(url));
 
         this._current = { audio, btn, onStop };
         btn.textContent = '\u23F8';  // pause icon
@@ -272,6 +295,9 @@ const _sortObserver = new MutationObserver(() => {
     });
 });
 _sortObserver.observe(document.body, { childList: true, subtree: true });
+
+document.getElementById('jump-btn')?.addEventListener('click', () => jumpTo(document.getElementById('jump-input').value));
+document.getElementById('jump-input')?.addEventListener('keydown', e => { if (e.key === 'Enter') jumpTo(e.target.value); });
 
 // Boot
 loadVoices().then(() => {

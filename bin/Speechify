@@ -1,0 +1,5 @@
+#!/bin/sh
+# Linux entry point for the vendor Speechify 3.0.5 server (bin/Speechify.exe) under wine. Runs from bin/ so the server
+# resolves ../config/SWIttsConfig.xml and the voice data relative to itself. Listens on 127.0.0.1:5555.
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+exec env WINEDEBUG="${WINEDEBUG:--all}" wine ./Speechify.exe "$@"

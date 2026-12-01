@@ -23,7 +23,7 @@
  * which is our unmerged 64 minus exactly the two continuation nodes, and all
  * 33 slots of the engine's own chosen path land on the merged post-order --
  * including three multi-unit anchors whose unit spans equal the merged
- * syllables' half-phone spans (`C:\tmp\engine_tree_check.py`).
+ * syllables' half-phone spans (`/home/wags/ctmp/engine_tree_check.py`).
  *
  * So the merge is a property of the TREE, not something each consumer
  * re-derives. Anything reading the tree already sees the engine's grouping.

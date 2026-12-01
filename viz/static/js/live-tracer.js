@@ -1,6 +1,6 @@
 /* Live Synthesis Tracer - concatenation animation
  * ------------------------------------------------
- * Streams core unit-selection events from spfy_synth_trace.exe over SSE and
+ * Streams core unit-selection events from spfy's traced build over SSE and
  * animates the physical story of concatenative synthesis:
  *
  *   1. The engine searches candidate units per half-phone (the lattice strip).
@@ -493,7 +493,9 @@
             slot.label.textContent = (d.phone || "?") + half;
             slot.label.classList.add("lt-slot-label-set");
         }
-        ticker("pick", ` slot ${d.slot} →&nbsp;<b>${d.phone || "?"}</b>&nbsp;· uid ${d.uid} · ${d.rec_name || "?"}`);
+        // d.anchor: the half-phone belongs to a whole recorded word / syllable that won as one node
+        const whole = d.anchor ? ` · whole ${d.anchor}${d.anchor_text ? " “" + d.anchor_text + "”" : ""}` : "";
+        ticker("pick", ` slot ${d.slot} →&nbsp;<b>${d.phone || "?"}</b>&nbsp;· uid ${d.uid} · ${d.rec_name || "?"}${whole}`);
         setCounts();
     }
 
@@ -880,7 +882,7 @@
         es.onerror = () => {
             S.streamDone = true; try { es.close(); } catch (err) {} S.es = null;
             if (S.total === 0) {
-                setStatus("Stream failed - is spfy_synth_trace.exe built? (spfy/build.bat)", "err");
+                setStatus("Stream failed - " + (S.engineHint || "is spfy built?"), "err");
                 $("live-run-btn").disabled = false; $("live-run-btn").textContent = "Run Live Trace";
                 S.playing = false;
             }
@@ -931,8 +933,10 @@
     async function probe() {
         try {
             const s = await (await fetch("/api/synth/stream/status")).json();
-            if (s.available) setStatus("Ready - spfy_synth_trace.exe found", "ok");
-            else setStatus("spfy_synth_trace.exe not built. Run spfy/build.bat.", "err");
+            // the engine is always spfy; say how it runs on this machine, never a path
+            S.engineHint = s.hint || "";
+            if (s.available) setStatus("Ready - " + (s.how || "spfy"), "ok");
+            else setStatus(s.hint || "spfy is not built here", "err");
         } catch (e) { setStatus("Backend unreachable", "err"); }
     }
 

@@ -59,10 +59,10 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 CORPUS = HERE / "corpus.jsonl"
-DUMPWAV = ROOT / "bin" / "spfy_dumpwav.exe"
+DUMPWAV = ROOT / "bin" / "spfy_dumpwav"
 TOM = ROOT / "en-US" / "tom"
-DEFAULT_EXE = Path(r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe")
-SCRATCH = Path(r"C:\tmp\spfy_audio_cmp")
+DEFAULT_EXE = Path(r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth")
+SCRATCH = Path(r"/home/wags/ctmp/spfy_audio_cmp")
 # The engine reference lives IN THE REPO and is tracked, so the audio gate --
 # the project's headline claim -- can be run by someone who does not have the
 # proprietary engine. 6.0 MB of 8 kHz mono wavs. See render_engine().
@@ -320,6 +320,9 @@ def render_ours(items, out_dir, exe, workers, voice=None):
     v = voice or resolve_voice("tom")
     out_dir.mkdir(parents=True, exist_ok=True)
     env = {k: val for k, val in os.environ.items() if not k.startswith("SPFY_")}
+    # The reference is vendor 3.0.5: a voice folder's .s2m-enable must not
+    # switch the CLI into Speechify 2 mode here.
+    env["SPFY_2_MODE"] = "0"
 
     def one(it):
         i, t = it

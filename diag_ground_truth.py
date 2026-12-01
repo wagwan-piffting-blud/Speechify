@@ -43,7 +43,7 @@ def _detect_proj_root():
         cur = start
         while cur and cur not in seen:
             seen.add(cur)
-            if os.path.isfile(os.path.join(cur, "bin", "spfy_dumpwav.exe")):
+            if os.path.isfile(os.path.join(cur, "bin", "spfy_dumpwav")):
                 return cur
             parent = os.path.dirname(cur)
             if parent == cur:
@@ -53,7 +53,7 @@ def _detect_proj_root():
 
 
 PROJ = _detect_proj_root()
-SYNTH_EXE = os.path.join(PROJ, "bin", "spfy_dumpwav.exe")
+SYNTH_EXE = os.path.join(PROJ, "bin", "spfy_dumpwav")
 
 XOR = 0xCE
 UNIT_SIZE = 29

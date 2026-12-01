@@ -22,9 +22,9 @@ folded into the corpus picks the units that text created.
 thing that serves a word nobody happened to write. Rank by it; do not treat it
 as proof.
 
-    py vb_pickmap.py --voice C:\\tmp\\crsmara_pk1618 \\
-        --texts C:\\tmp\\vocab_gap\\texts_brown.txt --skip 1000 \\
-        --out C:\\tmp\\picks_heldout.json
+    py vb_pickmap.py --voice /home/wags/ctmp/crsmara_pk1618 \\
+        --texts /home/wags/ctmp/vocab_gap/texts_brown.txt --skip 1000 \\
+        --out /home/wags/ctmp/picks_heldout.json
 """
 import argparse
 import json
@@ -49,7 +49,7 @@ for _s in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-SYNTH = r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe"
+SYNTH = r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth"
 _PICK = re.compile(r"^\[\d+\]\s+slot=\d+\s+kind=(\w+)\s+uid=(\d+)")
 
 

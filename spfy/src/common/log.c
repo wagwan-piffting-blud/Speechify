@@ -27,6 +27,7 @@ void spfy_log_err(const char *fmt, ...)
 static FILE *g_trace_sink = NULL;
 
 void spfy_trace_set_sink_impl(FILE *fp) { g_trace_sink = fp; }
+FILE *spfy_trace_get_sink_impl(void) { return g_trace_sink; }
 
 void spfy_trace_event_impl(const char *stage, const char *json_payload)
 {

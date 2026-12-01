@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT    = Path(__file__).resolve().parents[1]
 HOOK    = ROOT / "viz/frida_hooks/fe_espr_capture_hook.js"
-DUMPWAV = ROOT / "bin/spfy_dumpwav.exe"
+DUMPWAV = ROOT / "bin/spfy_dumpwav"
 OUT     = ROOT / "spfy/build/fe_espr_samples.txt"
 
 texts = [
@@ -32,7 +32,7 @@ def main():
     out_lines = []
     for tid, text in texts:
         before = len(captured)
-        subprocess.run([str(DUMPWAV), text, f"c:/tmp/espr_{tid}.wav"],
+        subprocess.run([str(DUMPWAV), text, f"/home/wags/ctmp/espr_{tid}.wav"],
                        capture_output=True, timeout=10)
         time.sleep(0.5)
         new = captured[before:]

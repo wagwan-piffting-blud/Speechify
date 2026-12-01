@@ -173,6 +173,11 @@ typedef struct {
      * SPFY_UID_DUMP records before believing any seam number. */
     int         f0_render_only;
     int         trim_silence;
+    /* --er-giveback: the front end writes one r-coloured vowel ("er") where
+     * the labels have a vowel and an r ("for" = f er against F AO R); the
+     * label interval left without a unit is given to the er unit, so the
+     * word keeps all of its audio. Off: that interval gets no unit. */
+    int         er_giveback;
     int         limit;
     /* ⛔ Suppress ckls/cklx anchors for `rvc_*` recordings, keeping their
      * units. Measured with vb_anchoraudit --fe: converted _WORD_ records match
@@ -225,6 +230,7 @@ typedef struct {
      * left beside them. english_us_arpa has no syllabic phone, so without
      * this the unit holds the consonant alone -- see is_syllabic(). */
     size_t n_syllabic_merged;
+    size_t n_er_merged;
     /* f0 bytes taken from the unit's own voiced frames after the sampled
      * frame came back empty. See f0_span(): a zero is the DP's VOICING bit,
      * so a tracker dropout must not be allowed to fake one. */

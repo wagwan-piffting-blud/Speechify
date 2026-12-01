@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -94,7 +95,11 @@ def port_open(timeout: float = 0.25) -> bool:
 
 
 def server_pids() -> list[int]:
-    """PIDs of running Speechify.exe, via tasklist (no psutil dependency)."""
+    """PIDs of running Speechify.exe: pgrep on Linux (wine keeps the exe name in the command line), tasklist on
+    Windows (no psutil dependency)."""
+    if os.name != "nt":
+        out = subprocess.run(["pgrep", "-f", r"Speechify\.exe"], capture_output=True, text=True).stdout
+        return [int(p) for p in out.split() if p.isdigit() and int(p) != os.getpid()]
     try:
         out = subprocess.run(
             ["tasklist", "/FI", "IMAGENAME eq Speechify.exe", "/FO", "CSV", "/NH"],
@@ -119,6 +124,12 @@ def stop(quiet: bool = False) -> None:
             print("server: not running")
         return
     for pid in pids:
+        if os.name != "nt":
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            continue
         subprocess.run(["taskkill", "/PID", str(pid), "/F"],
                        capture_output=True, timeout=20)
     # Wait for the listener to actually disappear before returning.
@@ -139,7 +150,12 @@ def start(wait_s: float = 30.0) -> bool:
 
     # DETACHED_PROCESS so the server outlives this script; cwd must be
     # bin/ so it resolves its config and voice data relative to itself.
-    subprocess.Popen([str(SERVER_EXE)], cwd=str(SERVER_CWD),
+    if os.name != "nt":
+        subprocess.Popen([str(SERVER_EXE.with_suffix(""))], cwd=str(SERVER_CWD),
+                         start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        subprocess.Popen([str(SERVER_EXE)], cwd=str(SERVER_CWD),
                      creationflags=subprocess.DETACHED_PROCESS
                      | subprocess.CREATE_NEW_PROCESS_GROUP,
                      stdin=subprocess.DEVNULL,

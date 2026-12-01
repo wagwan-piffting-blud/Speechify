@@ -55,7 +55,7 @@ Inputs
 
 Outputs
 -------
-- `c:/tmp/ctx_diff_subcluster.csv` (record_id, sub_cluster, evidence_field,
+- `/home/wags/ctmp/ctx_diff_subcluster.csv` (record_id, sub_cluster, evidence_field,
   shift_positions, engine_ctx5, our_ctx5, top_token_text)
 - stdout: per-sub-cluster counts in descending order
 - (with --write-back) `ctx_sub_cluster` field added to each ledger record;
@@ -91,7 +91,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 LEDGER_DEFAULT = (PROJECT_ROOT / ".planning" / "phases" /
                   "03-fe-convergence" / "03-FE-AUDIT.jsonl")
 CORPUS_DEFAULT = PROJECT_ROOT / "spfy" / "test" / "oracle" / "corpus.jsonl"
-OUT_DEFAULT = Path("c:/tmp/ctx_diff_subcluster.csv")
+OUT_DEFAULT = Path("/home/wags/ctmp/ctx_diff_subcluster.csv")
 PLAN_TAG = "03-06"
 
 SILENCE_HP_CLASSES = {64, 65}

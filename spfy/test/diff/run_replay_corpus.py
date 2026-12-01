@@ -28,7 +28,7 @@ from pathlib import Path
 VIN     = Path("en-US/tom/tom.vin")
 VCF     = Path("en-US/tom/tom.vcf")
 TRACES  = Path("spfy/test/oracle/traces")
-DEFAULT = Path("C:/tmp/spfy_build/src/cli/spfy_viterbi_replay.exe")
+DEFAULT = Path("/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_viterbi_replay")
 
 UTT_RE = re.compile(
     r"^utt\s+(\d+):\s+slots=\s*(\d+)\s+prsl=\s*(\d+)\s+"

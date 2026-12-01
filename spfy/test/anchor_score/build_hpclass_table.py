@@ -2,7 +2,7 @@
 import json
 import os
 
-OUT = "c:/tmp/unit_hpclass_table.bin"
+OUT = "/home/wags/ctmp/unit_hpclass_table.bin"
 hpclass = [-1] * 200000
 n_units = 0
 with open(os.path.expanduser("~/Documents/Speechify/spfy/test/oracle/traces/unit_hpclass_dump/text_002.jsonl"), encoding="utf-8") as f:

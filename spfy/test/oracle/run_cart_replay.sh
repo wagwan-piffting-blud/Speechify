@@ -8,7 +8,7 @@ set -euo pipefail
 PROJ_ROOT=${PROJ_ROOT:-$HOME/Documents/Speechify}
 VOICE_DIR=${1:-${PROJ_ROOT}/en-US/tom}
 TRACES_DIR=${2:-${PROJ_ROOT}/spfy/test/oracle/traces/cart_walks}
-REPLAY_EXE=${3:-c:/tmp/spfy_build/src/cli/spfy_cart_replay.exe}
+REPLAY_EXE=${3:-/home/wags/ctmp/spfy_build/src/cli/spfy_cart_replay.exe}
 VIN=${VIN:-${VOICE_DIR}/tom.vin}
 
 if [[ ! -x "$REPLAY_EXE" ]]; then

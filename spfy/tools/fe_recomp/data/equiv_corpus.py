@@ -12,7 +12,7 @@ from pathlib import Path
 import psutil
 from tqdm import tqdm
 
-EXE = sys.argv[1] if len(sys.argv) > 1 else r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe"
+EXE = sys.argv[1] if len(sys.argv) > 1 else r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth"
 TMP = Path(tempfile.mkdtemp(prefix="rcequiv_"))
 
 
@@ -36,7 +36,7 @@ def job(txt):
 
 
 def main():
-    texts = sorted(Path(r"D:\__crs\wayback_by_speaker\tom").glob("*.txt"))
+    texts = sorted(Path(r"/mnt/d/__crs/wayback_by_speaker/tom").glob("*.txt"))
     with ThreadPoolExecutor(max_workers=12) as ex:
         res = list(tqdm(ex.map(job, texts), total=len(texts), desc="equiv", mininterval=5))
     bad = [(n, a, b) for n, a, b in res if a != b or a[0] != 0 or a[1] is None]

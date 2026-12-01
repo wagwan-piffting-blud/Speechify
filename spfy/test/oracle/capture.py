@@ -73,7 +73,7 @@ PHASE1_HOOKS = [
 RETIRED_HOOKS = ["cart_walks"]
 
 DEFAULT_STATE = Path(__file__).resolve().with_name(".capture_state.json")
-DEFAULT_SCRATCH = Path("C:/tmp/spfy_frida_wavs")
+DEFAULT_SCRATCH = Path("/home/wags/ctmp/spfy_frida_wavs")
 MAX_CONSECUTIVE_FAILURES = 2  # threshold for "engine appears dead"
 
 # Pattern E (PATTERNS.md): 1MB-chunked sha256.

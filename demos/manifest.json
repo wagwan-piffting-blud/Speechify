@@ -1,23 +1,7 @@
 {
-  "generated": "2026-08-22T11:06:35",
+  "generated": "2026-12-01T09:37:51",
   "format_khz": 8,
   "renders": [
-    {
-      "kind": "engine",
-      "id": "aicraig",
-      "voice": "aicraig",
-      "lang": "en-US",
-      "synthetic": true,
-      "text_file": "demos/text/demo_aicraig.txt",
-      "wav": "demos/engine/aicraig.wav",
-      "rc": 0,
-      "ok": true,
-      "audio": {
-        "samples": 118910,
-        "rate": 8000,
-        "seconds": 14.864
-      }
-    },
     {
       "kind": "engine",
       "id": "crsmara",
@@ -29,25 +13,25 @@
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 147138,
+        "samples": 145280,
         "rate": 8000,
-        "seconds": 18.392
+        "seconds": 18.16
       }
     },
     {
       "kind": "engine",
-      "id": "crstom",
-      "voice": "crstom",
+      "id": "crysmara",
+      "voice": "crysmara",
       "lang": "en-US",
-      "synthetic": true,
-      "text_file": "demos/text/demo_crstom.txt",
-      "wav": "demos/engine/crstom.wav",
+      "synthetic": false,
+      "text_file": "demos/text/demo_crysmara.txt",
+      "wav": "demos/engine/crysmara.wav",
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 125516,
+        "samples": 137290,
         "rate": 8000,
-        "seconds": 15.69
+        "seconds": 17.161
       }
     },
     {
@@ -100,6 +84,22 @@
     },
     {
       "kind": "engine",
+      "id": "mikecraig",
+      "voice": "mikecraig",
+      "lang": "en-US",
+      "synthetic": false,
+      "text_file": "demos/text/demo_mikecraig.txt",
+      "wav": "demos/engine/mikecraig.wav",
+      "rc": 0,
+      "ok": true,
+      "audio": {
+        "samples": 136960,
+        "rate": 8000,
+        "seconds": 17.12
+      }
+    },
+    {
+      "kind": "engine",
       "id": "paulina",
       "voice": "paulina",
       "lang": "es-MX",
@@ -131,19 +131,19 @@
       }
     },
     {
-      "kind": "spfy",
-      "id": "aicraig",
-      "voice": "aicraig",
+      "kind": "engine",
+      "id": "tomnoaa",
+      "voice": "tomnoaa",
       "lang": "en-US",
-      "synthetic": true,
-      "text_file": "demos/text/demo_aicraig.txt",
-      "wav": "demos/spfy/aicraig.wav",
+      "synthetic": false,
+      "text_file": "demos/text/demo_tomnoaa.txt",
+      "wav": "demos/engine/tomnoaa.wav",
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 118910,
+        "samples": 119428,
         "rate": 8000,
-        "seconds": 14.864
+        "seconds": 14.928
       }
     },
     {
@@ -157,25 +157,25 @@
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 145148,
+        "samples": 145280,
         "rate": 8000,
-        "seconds": 18.143
+        "seconds": 18.16
       }
     },
     {
       "kind": "spfy",
-      "id": "crstom",
-      "voice": "crstom",
+      "id": "crysmara",
+      "voice": "crysmara",
       "lang": "en-US",
-      "synthetic": true,
-      "text_file": "demos/text/demo_crstom.txt",
-      "wav": "demos/spfy/crstom.wav",
+      "synthetic": false,
+      "text_file": "demos/text/demo_crysmara.txt",
+      "wav": "demos/spfy/crysmara.wav",
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 123826,
+        "samples": 137290,
         "rate": 8000,
-        "seconds": 15.478
+        "seconds": 17.161
       }
     },
     {
@@ -228,6 +228,22 @@
     },
     {
       "kind": "spfy",
+      "id": "mikecraig",
+      "voice": "mikecraig",
+      "lang": "en-US",
+      "synthetic": false,
+      "text_file": "demos/text/demo_mikecraig.txt",
+      "wav": "demos/spfy/mikecraig.wav",
+      "rc": 0,
+      "ok": true,
+      "audio": {
+        "samples": 136960,
+        "rate": 8000,
+        "seconds": 17.12
+      }
+    },
+    {
+      "kind": "spfy",
       "id": "paulina",
       "voice": "paulina",
       "lang": "es-MX",
@@ -259,83 +275,179 @@
       }
     },
     {
-      "kind": "spfy4m",
-      "id": "basement",
-      "voice": "tom",
+      "kind": "spfy",
+      "id": "tomnoaa",
+      "voice": "tomnoaa",
       "lang": "en-US",
       "synthetic": false,
-      "text_file": "demos/text/s4_basement.txt",
-      "wav": "demos/spfy4m/basement.wav",
+      "text_file": "demos/text/demo_tomnoaa.txt",
+      "wav": "demos/spfy/tomnoaa.wav",
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 29842,
+        "samples": 119428,
         "rate": 8000,
-        "seconds": 3.73
+        "seconds": 14.928
       }
     },
     {
-      "kind": "spfy4m",
-      "id": "cem_bulletin",
+      "kind": "spfy2m",
+      "id": "crysmara/basement",
+      "voice": "crysmara",
+      "lang": "en-US",
+      "synthetic": false,
+      "text_file": "demos/text/s2m_basement.txt",
+      "wav": "demos/spfy2m/crysmara/basement.wav",
+      "rc": 0,
+      "ok": true,
+      "audio": {
+        "samples": 69568,
+        "rate": 16000,
+        "seconds": 4.348
+      }
+    },
+    {
+      "kind": "spfy2m",
+      "id": "crysmara/cem_bulletin",
+      "voice": "crysmara",
+      "lang": "en-US",
+      "synthetic": false,
+      "text_file": "demos/text/cem.txt",
+      "wav": "demos/spfy2m/crysmara/cem_bulletin.wav",
+      "rc": 0,
+      "ok": true,
+      "audio": {
+        "samples": 1238600,
+        "rate": 16000,
+        "seconds": 77.412
+      }
+    },
+    {
+      "kind": "spfy2m",
+      "id": "crysmara/highs_60s",
+      "voice": "crysmara",
+      "lang": "en-US",
+      "synthetic": false,
+      "text_file": "demos/text/s2m_highs_60s.txt",
+      "wav": "demos/spfy2m/crysmara/highs_60s.wav",
+      "rc": 0,
+      "ok": true,
+      "audio": {
+        "samples": 28284,
+        "rate": 16000,
+        "seconds": 1.768
+      }
+    },
+    {
+      "kind": "spfy2m",
+      "id": "crysmara/nws_tornado",
+      "voice": "crysmara",
+      "lang": "en-US",
+      "synthetic": false,
+      "text_file": "demos/text/s2m_nws_tornado.txt",
+      "wav": "demos/spfy2m/crysmara/nws_tornado.wav",
+      "rc": 0,
+      "ok": true,
+      "audio": {
+        "samples": 132636,
+        "rate": 16000,
+        "seconds": 8.29
+      }
+    },
+    {
+      "kind": "spfy2m",
+      "id": "crysmara/radar_threat",
+      "voice": "crysmara",
+      "lang": "en-US",
+      "synthetic": false,
+      "text_file": "demos/text/s2m_radar_threat.txt",
+      "wav": "demos/spfy2m/crysmara/radar_threat.wav",
+      "rc": 0,
+      "ok": true,
+      "audio": {
+        "samples": 31464,
+        "rate": 16000,
+        "seconds": 1.966
+      }
+    },
+    {
+      "kind": "spfy2m",
+      "id": "tom/basement",
+      "voice": "tom",
+      "lang": "en-US",
+      "synthetic": false,
+      "text_file": "demos/text/s2m_basement.txt",
+      "wav": "demos/spfy2m/tom/basement.wav",
+      "rc": 0,
+      "ok": true,
+      "audio": {
+        "samples": 60960,
+        "rate": 16000,
+        "seconds": 3.81
+      }
+    },
+    {
+      "kind": "spfy2m",
+      "id": "tom/cem_bulletin",
       "voice": "tom",
       "lang": "en-US",
       "synthetic": false,
       "text_file": "demos/text/cem.txt",
-      "wav": "demos/spfy4m/cem_bulletin.wav",
+      "wav": "demos/spfy2m/tom/cem_bulletin.wav",
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 516762,
-        "rate": 8000,
-        "seconds": 64.595
+        "samples": 1033312,
+        "rate": 16000,
+        "seconds": 64.582
       }
     },
     {
-      "kind": "spfy4m",
-      "id": "highs_60s",
+      "kind": "spfy2m",
+      "id": "tom/highs_60s",
       "voice": "tom",
       "lang": "en-US",
       "synthetic": false,
-      "text_file": "demos/text/s4_highs_60s.txt",
-      "wav": "demos/spfy4m/highs_60s.wav",
+      "text_file": "demos/text/s2m_highs_60s.txt",
+      "wav": "demos/spfy2m/tom/highs_60s.wav",
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 12426,
-        "rate": 8000,
-        "seconds": 1.553
+        "samples": 24748,
+        "rate": 16000,
+        "seconds": 1.547
       }
     },
     {
-      "kind": "spfy4m",
-      "id": "nws_tornado",
+      "kind": "spfy2m",
+      "id": "tom/nws_tornado",
       "voice": "tom",
       "lang": "en-US",
       "synthetic": false,
-      "text_file": "demos/text/s4_nws_tornado.txt",
-      "wav": "demos/spfy4m/nws_tornado.wav",
+      "text_file": "demos/text/s2m_nws_tornado.txt",
+      "wav": "demos/spfy2m/tom/nws_tornado.wav",
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 42590,
-        "rate": 8000,
-        "seconds": 5.324
+        "samples": 107876,
+        "rate": 16000,
+        "seconds": 6.742
       }
     },
     {
-      "kind": "spfy4m",
-      "id": "radar_threat",
+      "kind": "spfy2m",
+      "id": "tom/radar_threat",
       "voice": "tom",
       "lang": "en-US",
       "synthetic": false,
-      "text_file": "demos/text/s4_radar_threat.txt",
-      "wav": "demos/spfy4m/radar_threat.wav",
+      "text_file": "demos/text/s2m_radar_threat.txt",
+      "wav": "demos/spfy2m/tom/radar_threat.wav",
       "rc": 0,
       "ok": true,
       "audio": {
-        "samples": 13344,
-        "rate": 8000,
-        "seconds": 1.668
+        "samples": 26320,
+        "rate": 16000,
+        "seconds": 1.645
       }
     }
   ]

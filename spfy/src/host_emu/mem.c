@@ -8,7 +8,7 @@
 mem_t MEM;
 
 #define PAGE_BITS 12
-#define PAGE_SIZE 4096u
+#define EMU_PAGE_SIZE 4096u
 #define NUM_PAGES (1u << (32 - PAGE_BITS))
 
 /* g_pagemap[va>>12] = host pointer for guest VA (page<<12), or NULL if
@@ -19,7 +19,7 @@ uint8_t** g_pagemap = NULL;
 
 static inline uint8_t* xlat(uint32_t va) {
     uint8_t* base = g_pagemap[va >> PAGE_BITS];
-    return base ? base + (va & (PAGE_SIZE - 1)) : NULL;
+    return base ? base + (va & (EMU_PAGE_SIZE - 1)) : NULL;
 }
 
 void mem_init(void) {
@@ -31,7 +31,7 @@ void mem_init(void) {
 
 uint8_t* mem_map(uint32_t va, uint32_t size, const char* name) {
     if (MEM.nreg >= MAX_REGIONS) { fprintf(stderr, "mem_map: too many regions\n"); exit(1); }
-    size = (size + (PAGE_SIZE - 1)) & ~(PAGE_SIZE - 1);
+    size = (size + (EMU_PAGE_SIZE - 1)) & ~(EMU_PAGE_SIZE - 1);
     uint8_t* host = (uint8_t*)calloc(1, size);
     if (!host) { fprintf(stderr, "mem_map: OOM %u for %s\n", size, name); exit(1); }
     MEM.regions[MEM.nreg].va = va;

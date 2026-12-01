@@ -1,6 +1,5 @@
 /* Synthesis Tracer - batch Viterbi/unit-selection view.
- * Powered by spfy_synth_trace.exe (our byte-exact reimplementation) via
- * POST /api/synth - no Frida, no Speechify.exe, concurrency-safe. */
+ * Runs our own engine (spfy, traced build) through POST /api/synth. */
 
 function recColor(name) {
     let hash = 0;
@@ -15,8 +14,7 @@ function recColorBright(name) {
     return `hsl(${h}, 55%, 62%)`;
 }
 
-// Synthesis is powered by spfy_synth_trace.exe (our byte-exact reimplementation)
-// via POST /api/synth - no Frida, no Speechify.exe, and safe to run concurrently.
+// Synthesis runs spfy's traced build via POST /api/synth; safe to run concurrently.
 
 // -- Synthesis --
 document.getElementById('synth-btn').addEventListener('click', async () => {
@@ -222,7 +220,8 @@ function renderSynthResult(result, text) {
         group.units.forEach(({u, i}, localIdx) => {
             const hp = i < hps.length ? hps[i] : null;
             const isSwitch = i > 0 && u.rec_name !== units[i-1].rec_name;
-            const ppMismatch = hp && hp.uid !== u.uid;
+            // inside a whole recorded word / syllable there is no per-half-phone choice to compare
+            const ppMismatch = hp && !u.anchor && hp.uid !== u.uid;
 
             // Check if selected phone matches the target
             const expected = localIdx < expectedPhones.length ? expectedPhones[localIdx] : null;
@@ -233,6 +232,7 @@ function renderSynthResult(result, text) {
             const flags = [];
             if (isSwitch) flags.push('<span class="flag-switch">REC-SW</span>');
             if (ppMismatch) flags.push('<span class="flag-mismatch">PP\u2260VIT</span>');
+            if (u.anchor) flags.push(`<span class="flag-anchor" title="${esc(u.anchor)}">WHOLE</span>`);
             if (phoneMismatch) flags.push(`<span class="flag-phone-diff" title="Target: ${expectedPhone}">tgt:${expectedPhone}</span>`);
 
             const color = recColor(u.rec_name || '?');
@@ -245,8 +245,8 @@ function renderSynthResult(result, text) {
                 <td data-sort-key="${u.half}">${u.half === 0 ? '1st' : '2nd'}</td>
                 <td class="mono" data-sort-key="${u.uid}">${u.uid}</td>
                 <td><span class="rec-dot" style="background:${color}"></span>${u.rec_name || '?'}</td>
-                <td class="mono" data-sort-key="${u.local_pos||0}" title="byte offset: ${(u.local_pos||0)*8}">${u.local_pos || 0}</td>
-                <td class="mono" data-sort-key="${u.dur_like||0}" title="${((u.dur_like||0)*0.5).toFixed(1)}ms">${u.dur_like || 0}</td>
+                <td class="mono" data-sort-key="${u.local_pos||0}" title="start in the recording, ms">${u.local_pos || 0}</td>
+                <td class="mono" data-sort-key="${u.dur_like||0}" title="length, ms">${u.dur_like || 0}</td>
                 <td class="mono ${hp && hp.total > maxCost * 0.8 ? 'cost-high' : ''}" data-sort-key="${hp ? hp.total : 99}">${costStr}</td>
                 <td class="mono" data-sort-key="${hp ? hp.n_cand : 0}">${candStr}</td>
                 <td>${flags.join(' ')}</td>

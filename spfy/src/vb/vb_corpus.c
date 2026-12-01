@@ -1764,6 +1764,26 @@ int spfy_vb_corpus_build(const spfy_vb_template *t,
                         ++out->n_syllabic_merged;
                     }
                 }
+                if (cfg->er_giveback && !strcmp(fe.ph[pa[k]], "er")) {
+                    size_t j = pb[k];
+                    if (j + 1u < n_mfa && !mfa_used[j + 1u] && is_vowel(mfa_ph[j])
+                            && strcmp(mfa_ph[j], "er") && !strcmp(mfa_ph[j + 1u], "r")) {
+                        int nhi = (int)lround(mfa[j + 1u].end * 1000.0);
+                        if (nhi > hi && (nhi - lo) / 2 <= SPFY_VB_MAX_HALF_MS) {
+                            hi = nhi;
+                            mfa_used[j + 1u] = 1;
+                            ++out->n_er_merged;
+                        }
+                    } else if (j > 0 && !mfa_used[j - 1u] && !strcmp(mfa_ph[j], "r")
+                               && is_vowel(mfa_ph[j - 1u]) && strcmp(mfa_ph[j - 1u], "er")) {
+                        int nlo = (int)lround(mfa[j - 1u].start * 1000.0);
+                        if (nlo < lo && (hi - nlo) / 2 <= SPFY_VB_MAX_HALF_MS) {
+                            lo = nlo;
+                            mfa_used[j - 1u] = 1;
+                            ++out->n_er_merged;
+                        }
+                    }
+                }
                 /* ⚠ REJECT IMPLAUSIBLE SPANS. Where the alignment pairs one
                  * phone against a huge MFA segment the "half-phone" holds
                  * whole words -- and those units are PREFERENTIALLY CHOSEN,

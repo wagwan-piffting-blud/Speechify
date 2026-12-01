@@ -42,13 +42,13 @@ records, e.g. silence-only phrases) - the D-07 gate.
 Usage (PowerShell):
   python spfy/test/diff/ccos_reduction_diff.py \\
          --engine-dir spfy/test/oracle/traces/ccos_apply \\
-         --spfy-dump  c:/tmp/spfy_components_dump.txt \\
+         --spfy-dump  /home/wags/ctmp/spfy_components_dump.txt \\
          [--tolerance 0]   # 0 = bit-exact; >0 allows ULP fuzz for diagnostics
 
 The spfy dump is produced by:
   $env:SPFY_DUMP_COMPONENTS=1
   for ($id in $corpus_ids) {
-    spfy_viterbi_replay <args...> 2>&1 | Out-File -Append c:/tmp/spfy_components_dump.txt
+    spfy_viterbi_replay <args...> 2>&1 | Out-File -Append /home/wags/ctmp/spfy_components_dump.txt
   }
 where each line of the form `COMP utt=N slot=N uid=N ... S=<value> ...`
 is parsed.

@@ -66,7 +66,7 @@ def main():
     a = ap.parse_args()
 
     # A build directory is as good as a registry name -- most arms worth
-    # sweeping live in C:\tmp and were never registered under en-US/.
+    # sweeping live in /home/wags/ctmp and were never registered under en-US/.
     src = L.VOICES.get(a.voice)
     stem = a.voice
     if src is None:

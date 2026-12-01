@@ -32,7 +32,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-REPLAY = Path("C:/tmp/spfy_build/src/cli/spfy_viterbi_replay.exe")
+REPLAY = Path("/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_viterbi_replay")
 TR     = Path("spfy/test/oracle/traces")
 
 UTT_RE = re.compile(

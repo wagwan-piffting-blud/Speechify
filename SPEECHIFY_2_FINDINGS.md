@@ -1,0 +1,31 @@
+# Speechify 2.1.5 Findings
+
+## ...What? What about Speechify 4?
+
+Yeah. So turns out after doing a fair amount of research, I found out that "Speechify 4" is not a real thing, and never was. Any references online you see to "Speechify 4 (or to a similar version 4.4.3)" are likely referring to a misnomer or a misunderstanding. There never was a "Speechify 4" in the first place. If you want to see the old, now obsolete, document that I wrote about _it_ a few months back, you can find it [here](SPEECHIFY_4_FINDINGS.md). The information in that document is provided for historical context only. Please refer to **this** document instead for the actual engine used on NOAA Weather Radio broadcasts, and some of the features of Speechify 2.1.5 that make it unique compared to Speechify 3.0.5.
+
+## Speechify 2.1.5 vs Speechify 3.0.5
+
+So, there's a few differences between 2.1.5 and 3.0.5 that should be noted (going off the main 2.1.5 User Guide compared to the 3.0.5 User Guide and available DLL code for 3.0.5), the main one being the **file format**. Speechify 2.1.5 uses a **proprietary** file format that is not compatible with the newer 3.0.5 version, which uses the "conventional" VIN/VDB/VCF formats. This means that any files created in 2.1.5 cannot be opened or used in 3.0.5 without conversion. However, from what I can tell, 2.1.5 is more closely aligned to the "source engine" used in Speechify itself, a.k.a. Festival/flite. Yes, you read that right: the base engine for most of the code used in Speechify is actually a modified version of Festival/flite, which is an **open-source** speech synthesis system made by the University of Edinburgh. This is a big deal, because it means that the developers of Speechify (SpeechWorks) were able to leverage the power and flexibility of Festival/flite to create a more natural-sounding voice with their own modifications to it, and it may be possible to "recreate" the same voices in other applications that use Festival/flite more directly, such as flite itself or other TTS engines that support Festival/flite-style voices/files. This is something that I am willing to explore further in the future, but for now, prosodic work continues on Tom and CrysMara. Speaking of:
+
+## The AT&T Contract
+
+SpeechWorks International, the company that developed Speechify, had a contract with AT&T to provide TTS services for their products. This contract was in place during the time that Speechify 2.1.5 was being developed and released, which is why you may see references to AT&T in some of the period documents from sources like EDGAR (SEC) filings. However, it is important to note that this contract led to Speechify making their own engine and not using AT&T's "base" engine, which is why the voices in Speechify 2.1.5 sound different from the voices in AT&T's TTS products. A perfect example is Speechify Mara, who is the same voice as AT&T's Crystal voice, but with a different prosody and way of speaking. This is because SpeechWorks was able to take the base voice from AT&T and modify it to create their own unique voice for Speechify, which is why you may notice differences in the way that Mara speaks compared to Crystal (especially noticeable on period NWR broadcasts).
+
+## Making an engine... without an engine
+
+This is a bit of a paradox, but it's a common one in the world of software development. When software is considered "lost media" or "abandonware", it is often the case that the original developers are no longer able to provide support, updates, or even the software as a whole. This is the same paradox we now find ourselves in: Speechify 3.0.5 is not lost, nor is it particularly rare if you know where to look for the files. But, 2.1.5 IS currently lost media as of late November, 2026. However, due to the breakneck pace that software development moved at, both in 2003 when Speechify was still active and in development, and even in 2026 when you're reading this: it is possible to "recreate" the engine used in Speechify 2.1.5 by using 3.0.5 as a base and modifying it to match the behavior of 2.1.5 based on the period NWR broadcasts, User Guide, and other sources of information.
+
+## How do you know that 2.1.5 is the "real" engine?
+
+Thankfully, we have a good, solid piece of evidence that reinforces the idea that 2.1.5 is the "real" engine used by NOAA Weather Radio: the NOAA [CRS VIP (Voice Improvement Processor) User's Guide](https://web.archive.org/web/20170215211205/http://www.nws.noaa.gov/ops2/crs/document/VIP%20USERSGUIDEVIP%20V4.0.pdf). This document, archived directly from noaa.gov, was published in May 2007, and CLEARLY states that the CRS VIP uses Speechify 2.1.5 as its TTS engine as late as 2007(!). This is a strong piece of evidence that supports the idea that 2.1.5 is the "real" engine used by NOAA Weather Radio across the entire fleet of CRS computers, and **not** 3.0.5 or any other version. Earlier releases of VIP used Speechify v1 or v2.01, but 2.1.5 was the last version used before the switch to BMH, which also meant NeoSpeech Paul came onto the scene to replace Speechify entirely, all the way in 2016. This is why you may notice that the voices in 2.1.5 sound different from the voices in 3.0.5, because the software was different, and we don't have it.
+
+## So... what do we do now?
+
+Now, we focus on getting the voices as close as we can to 2.1.5, and we do this by using 3.0.5 as a base and modifying it to match the behavior of 2.1.5 based on the period NWR broadcasts, User Guide, and other sources of information. This is a process that will take time, but it **IS possible** to do.
+
+## Resources
+
+- [MTCUF - Multi-Take Coherent Unit Forensics](https://github.com/wagwan-piffting-blud/MTCUF): This is a tool that I created to help with the process of analyzing and comparing different TTS engines, including Speechify 2.1.5 and 3.0.5. It allows for the comparison of audio files, as well as the extraction of prosodic features from the audio, which can then be used to modify the behavior of 3.0.5 to match that of 2.1.5.
+
+- [Tom/Donna CRS Wayback Archive](https://archive.org/details/crs-wayback-archive): This is a collection of archived NOAA Weather Radio broadcasts that were made using Speechify 2.1.5. These broadcasts are a valuable resource for analyzing the behavior of 2.1.5 and comparing it to 3.0.5.

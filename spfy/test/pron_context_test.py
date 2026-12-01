@@ -69,7 +69,7 @@ def blocks(line):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", default=r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe")
+    ap.add_argument("--exe", default=r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth")
     ap.add_argument("--voice", default="tom")
     ap.add_argument("--expect-fail", action="store_true",
                     help="run against SPFY_INLINE_PRON_LEGACY=1 and require failures")

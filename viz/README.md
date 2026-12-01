@@ -1,208 +1,227 @@
-# Speechify VIN/VDB Visualizer
+# Speechify Voice Visualizer
 
-A web-based tool for poking around the internals of SpeechWorks Speechify 3.0.5
-voice files (`*.vin` / `*.vdb`) and watching the unit-selection engine do its
-thing in real time. HTML/CSS/JS frontend, light Flask backend, optional Frida
-integration for live synthesis tracing.
+A web tool for looking inside SpeechWorks Speechify 3.0.5 voices (`*.vin`, `*.vdb`, `*.vcf`) and for watching
+unit selection happen. HTML/CSS/JS front end, small Flask back end. Synthesis tracing runs **spfy**, our own
+byte-exact engine; the vendor's `Speechify.exe` is never involved.
 
-## What's in it
+It reads every voice in the repo, in every language: `en-US/*`, `es-MX/*`, `fr-CA/*`, and any other
+`<lang>/<voice>/<voice>.vin` you add. Nothing in it is English-only: sound names, half-phone names and trees are
+read from the voice itself.
 
-Five tabs, all sharing a voice selector in the top bar:
-
-1. **VIN Explorer** - every chunk in the `.vin` file gets a dedicated viewer:
-   - Unit table with pagination, phone filtering, and sortable columns
-   - `feat` filename list (clickable, cross-links to VDB Explorer)
-   - `mean` / `hist` statistics
-   - `prsl` context-key lookup widget
-   - `hash` lookup (join-cost hash table)
-   - `ccos` summary
-   - `cklx` word/syllable entries with group tabs and pagination
-   - `ckls` file-id index
-   - `LIST`/`INFO` metadata
-2. **Trees** - SVG renderer for the `f0tr` (pitch) and `durt` (duration) CART
-   trees. Leaf-count-weighted layout, viewBox pan/zoom, double-click to reset.
-3. **VDB Explorer** - recording browser. Word search, sortable by
-   name/duration/index, waveform view with phone-colored regions, word brackets,
-   and a playback cursor.
-4. **Synthesis Tracer** - type a sentence, watch the engine pick units.
-   Timeline, waveform overlay, collapsible per-word halfphone detail tables,
-   recording usage chart, per-candidate pruning flags. Batch view, now powered
-   by `spfy_synth_trace.exe` (same binary as tab 5) - **no Frida, no
-   `Speechify.exe`, concurrency-safe.** It carries every candidate's target
-   cost, so the "pre-prune !== Viterbi" flag reflects genuine join-cost choices.
-5. **Live Tracer** - streamed live from *our* byte-exact reimplementation
-   (`spfy_synth_trace.exe`) instead of Frida, and animated as the physical
-   story of concatenative synthesis. For each chosen unit the canvas shows the
-   full **source recording** from the `.vdb`, trims it down to the little
-   `[local_pos, local_pos+dur]` slice actually needed (closing brackets), then
-   flies that slice down and stitches it into a growing, recording-colored
-   **output waveform** you can play back. A supporting lattice strip shows the
-   Viterbi candidate search (green = low cost, red = high, gold = the pick),
-   and a ticker logs every core lookup. A **Speed** slider (0.1x-4x) scales the
-   animation only; the engine and event stream always run full speed. An
-   **Audio** toggle plays the real `.vdb` samples via the Web Audio API - *Blips*
-   plays each cut slice as it lands, *Walkthrough* plays the whole source
-   recording then the isolated slice (audio-driven pacing) - and the finished
-   sentence auto-plays at the end. No Frida, no `Speechify.exe`.
-
-Every tool has its own URL hash (`#vin-explorer`, `#trees`, `#vdb-explorer`,
-`#synth-tracer`, `#live-tracer`) so you can bookmark a tab.
-
-## Quick start (local / Windows dev machine)
+## Quick start
 
 ```bash
-pip install -r viz/requirements.txt
+pip install -r viz/requirements.txt      # flask, numpy
 python viz/run_viz.py
 ```
 
-Then open <http://localhost:5000>.
+Open <http://localhost:5000>. `SPFY_VIZ_PORT` changes the port. Pick a voice in the top bar; voices are grouped by
+language folder.
 
-Voices are auto-discovered from `en-US/*/`. The default is `tom`. Switch voices
-with the dropdown in the top bar.
+The explorer tabs need only the voice files. The two tracer tabs also need a traced build of spfy (see
+[Synthesis tracing](#synthesis-tracing)).
 
-Requirements:
+## Tabs
 
-- **Python 3.10+** (3.12 is what I use)
-- **Flask 3.0+**
-- **Frida** (Windows only, for the tracer - the rest works without it)
-- The `en-US/` voice directory from the parent repo (e.g. `en-US/tom/tom.vin`
-  and `en-US/tom/tom8.vdb`)
+Each tab has its own URL hash (`#vin-explorer`, `#trees`, `#vdb-explorer`, `#vcf-explorer`, `#voice-files`,
+`#synth-tracer`, `#live-tracer`).
 
-If Frida isn't installed, tabs 1-3 work fine; the Synthesis Tracer will tell
-you it's unavailable.
+| Tab | What it shows |
+|---|---|
+| **VIN Explorer** | Every chunk of the `.vin`, each with a real viewer (list below) |
+| **Trees** | The `f0tr` pitch tree and the `durt` duration trees (one per sound of the voice), drawn as SVG with pan and zoom |
+| **VDB Explorer** | Recordings: waveform with unit boundaries, cuts, word and syllable spans, pitch marks, playback |
+| **VCF** | The voice config: selector weights, the position cost matrices as shaded tables, the decoded XML |
+| **Voice** | What each file in the voice folder is, the sounds of the voice, how tracing runs on this machine |
+| **Synthesis Tracer** | Type a sentence, get the units the engine chose, per word, with candidates and flags |
+| **Live Tracer** | The same run streamed and animated: source recording, cut slice, growing output waveform |
 
-## Synthesis tracing mode
+### VIN Explorer, chunk by chunk
 
-Both tracers (tab 4 batch, tab 5 live) are now powered by
-`bin/spfy_synth_trace.exe` - our own byte-exact reimplementation. There is
-**nothing to attach**: type text and hit Synthesize / Run. No `Speechify.exe`,
-no Frida, and because the trace binary is a standalone process you can run
-several at once (unlike the single-instance Speechify server).
+| Chunk | Viewer |
+|---|---|
+| `unit` | Unit table with filters (sound, recording by any key, uid range, "after a cut"), record layout for the voice's version, and a page per unit |
+| `feat` | Every value list (half-phone names, recording names with stored ids, label sets), searchable |
+| `ckls` | The word and syllable spans themselves: text, sounds, first and last unit, recording, position, playback. Filter by text, recording or unit |
+| `cklx` | The index over `ckls`: text to occurrences, each linked to its recording |
+| `hash` | Stored join costs: look up a pair (with a plain verdict: free, stored, or missing), or list every partner of a unit |
+| `prsl` | Candidate lists: find by half-phone names, by key, or by "which lists hold this unit"; candidates in the engine's order, playable |
+| `ccos` | Context cost tables as a heat map per sound, half and neighbour slot |
+| `f0tr`, `durt` | Tree counts, leaves, depth, every question and how many branches ask it; one click draws a tree on the Trees tab |
+| `mean`, `hist` | Normalisation means per half-phone class; the value-to-cost histogram |
+| `LIST`, `vers`, `cnts` | Metadata, version string, the three counts |
 
-`POST /api/synth` (tab 4) runs the binary and reshapes its NDJSON event stream
-into a batch payload (`wsola_units`, `pre_prune_hps`, `word_phones`); tab 5
-streams the same events live over SSE. See **Live tracing mode** below for the
-binary and build details.
+The page for one unit (click any uid anywhere) shows where it is, its stored pitch, the two sounds recorded
+before and after it, whether it continues the unit before, the candidate lists it sits in with its rank, the
+spans that hold it, and its cheapest stored joins in both directions.
 
-> The old Frida path (attach to `Speechify.exe`, inject `viterbi_hook.js`, run
-> `spfy_dumpwav.exe`) is retired for local use. The `frida_hooks/` code and the
-> `/api/frida/*` routes remain only for the optional remote worker
-> (`SYNTH_WORKER_URL`) deployment.
+### Naming a recording or a unit
 
-## Live tracing mode (spfy_synth_trace)
+Every search box that takes a recording, and the **Jump to** box in the header, accepts any of these:
 
-The **Live Tracer** tab does not touch `Speechify.exe` or Frida at all. It
-streams events straight out of our own byte-exact engine reimplementation, so
-you see the real unit-selection lookups as structured events with zero
-reverse-engineering machinery in the loop.
+| You type | Meaning |
+|---|---|
+| `weather1_028` | recording name (or part of one) |
+| `uid:156007` or `u:156007` | the unit, and the recording that holds it |
+| `id:7467` or `f:7467` | stored file id (the id in `feat`, which is what a unit record carries) |
+| `#7484` or `idx:7484` | position in the vdb index |
+| `7467` | a bare number: every reading that exists is offered (unit, stored id, index position) |
+| `thursday`, `r_ey` | a word or syllable from `ckls` |
 
-**How it's wired:**
+The stored file id and the index position are different numbers for the same recording. Audio is always found by
+recording **name**.
 
-- `bin/spfy_synth_trace.exe` is `spfy_synth` compiled with `-DSPFY_TRACE=1`
-  (a second CMake target over the *same* source - the shipped engine and the
-  traced engine can never diverge). When run with `--trace-stream`, the
-  instrumentation in `spfy/src/cli/spfy_synth.c` emits one NDJSON line per
-  core lookup to stdout: `meta`, `phrase`, `slot`, `cand` (every candidate
-  scored), `viterbi`, `pick`, `unit`, `done`.
-- In the normal `spfy_synth` build (and the SAPI DLL) `SPFY_TRACE` is
-  undefined, so every emit is a no-op macro that compiles away - the audio
-  path stays **byte-identical and full-speed**. (Verified: `spfy_synth.exe`,
-  `spfy_synth_trace.exe` with the sink off, and `spfy_synth_trace.exe
-  --trace-stream` all produce the same SHA-256 WAV.)
-- `app.py` exposes `GET /api/synth/stream?text=...&voice=...`, spawns the trace
-  binary, and relays each NDJSON line to the browser over **SSE**, enriching
-  `unit`/`pick` events with phone / half / recording name from the VIN.
-- `live-tracer.js` receives events over `EventSource` into a queue, then plays
-  them out on a `requestAnimationFrame` **act player** whose presentation clock
-  = realTime x the **Speed** slider (0.1x-4x). Most acts are quick (a candidate
-  dot, a pick); each `unit` act is a ~900 ms trim -> fly -> stitch animation on a
-  `<canvas>`, using the source recording's waveform (fetched once per recording
-  from `/api/vdb/waveform/<rec>` and cached). Two clocks: compute (C engine +
-  relay, full speed, faithful) and presentation (browser-only, adjustable).
-  Slowing the animation never slows synthesis - every event is already in the
-  browser; we just reveal it slowly.
-- Audio (Web Audio API): each recording is fetched once from
-  `/api/vdb/audio/<rec>.wav` and decoded into an `AudioBuffer`; any slice is
-  then played sample-accurately with `source.start(0, lp/1000, dur/1000)`. In
-  *Walkthrough* mode the unit act is audio-driven (its phases are timed to the
-  full-recording + slice playback, at natural pitch), so the Speed slider is
-  bypassed for that act; *Blips* fires the slice at the cut moment while the
-  animation stays on the presentation clock.
+### Cuts
 
-**Front-end (FE):** the viz binary is built with the **hosted (engine-exact)
-FE** - the real `SWIttsFe-en-US.dll` driven through the `host_emu` software x86
-CPU ("EMULATED DLL", 100% engine UID match). So the tracers phonemize exactly
-like Speechify - e.g. `Monday` → `... d ey`, not the in-house FE's CMUdict-primary
-`... d iy`. (The default `spfy\build.bat` builds the *in-house* pure-C FE; the
-WASM and Android targets default to the same emulator-backed FE the viz uses,
-falling back to the in-house one only under `-DSPFY_WASM_INHOUSE_FE=ON` /
-`-DSPFY_FE_ANDROID_INHOUSE=ON`. That FE's `-day` weekday bug was also fixed in
-`spfy/tools/cmudict_codegen.py`.)
+Speechify voices were pruned: units were dropped from the middle of recordings, and the audio file keeps only
+40 ms where they stood. The visualizer shows this everywhere it matters:
 
-**Rebuilding the binary** (after any engine change):
+- recordings list their cuts, with the sounds that were dropped (the neighbouring units still remember them);
+- the waveform draws each cut as a red gap and you can play across it;
+- the unit table marks units that follow a cut, and recordings can be sorted by number of cuts;
+- a span in `ckls` / `cklx` that has a cut inside it is marked.
 
-```bat
-spfy\build_hosted.bat
+## Synthesis tracing
+
+Both tracer tabs run `spfy_synth_trace`, which is `spfy_synth` compiled with `-DSPFY_TRACE=1` from the same
+source. With tracing compiled out (the normal build) every trace call is a no-op, so the shipped engine and the
+traced one cannot diverge; the WAV is byte-identical either way.
+
+The back end looks for the traced build in this order and uses a **native** one whenever it exists:
+
+1. `$SPFY_SYNTH_TRACE` (or the older `$SPFY_SYNTH_TRACE_EXE`)
+2. `bin/spfy_synth_trace` (`.exe` on Windows)
+3. the build directory of `spfy/build_linux.sh` (`$BUILD_DIR`, or that script's default)
+4. on a non-Windows machine only, as a last resort: the Windows build through `wine`
+
+The page reports how it runs ("native Linux build of spfy"), never a path.
+
+Build it with:
+
+```bash
+spfy/build_linux.sh          # Linux
 ```
 
-That configures `SPFY_FE_HOSTED=ON`, builds `spfy_synth_trace.exe`, and copies
-it into `bin/`. The Flask route auto-discovers the binary in `bin/`, then the
-dev build dir, or `%SPFY_SYNTH_TRACE_EXE%` if set. It needs the voice's `.vin` /
-`.vdb` / `.vcf` under `en-US/<voice>/`; the FE DLL, FE tables, and hpclass are
-all embedded in the binary, so no server is required.
+```bat
+spfy\build_hosted.bat        :: Windows; also copies the binary into bin\
+```
+
+The binary embeds the front end, its tables and everything else it needs; it takes the voice's `.vin`, `.vdb`
+and `.vcf` as arguments. Any language the engine supports can be traced.
+
+`--trace-stream` makes it print one NDJSON line per event on stdout:
+
+| Event | Meaning |
+|---|---|
+| `meta`, `phrase`, `word` | sample rate and counts; phrase start; a word and its sounds |
+| `slot` | one half-phone to fill, with the size of its candidate pool |
+| `cand` | one candidate scored (unit id, target cost) |
+| `viterbi` | the search finished: total cost, path length |
+| `pick` | the unit chosen for a half-phone. `anchor: "word"` or `"syllable"` marks a half-phone that belongs to a whole recorded word or syllable which won as a single node |
+| `unit` | a run of consecutive units stitched into the output (first unit, run length, position) |
+| `done` | sample count |
+
+- **Synthesis Tracer** (`POST /api/synth`) runs the binary to the end and reshapes the stream into per-word
+  tables. What was played is taken from the `unit` events, so whole words and syllables are complete even with an
+  engine built before the `anchor` picks existed. Such half-phones are flagged **WHOLE** with the span's text.
+- **Live Tracer** (`GET /api/synth/stream`) relays the events over SSE as they arrive. The browser owns all
+  pacing: the Speed slider scales the animation only, the engine always runs at full speed. Audio comes from the
+  voice's own recordings through the Web Audio API.
+
+## API
+
+All routes take `?voice=<lang>/<name>` (a bare name also works). Everything is read-only.
+
+| Route | Returns |
+|---|---|
+| `/api/voices`, `/api/voice/overview` | voices found; counts, sounds, files of one voice |
+| `/api/resolve?q=` | every reading of a key (see the table above) |
+| `/api/recording/<key>` | one recording: ids, units, cuts, spans (`?marks=1` adds pitch marks) |
+| `/api/vin/chunks`, `/list_info`, `/vers`, `/cnts`, `/mean`, `/hist` | chunk list and the small chunks |
+| `/api/vin/units`, `/unit/<uid>`, `/unit_fields` | unit table page (`phone`, `rec`, `lo`, `hi`, `after_hole`); one unit in full; record layout |
+| `/api/vin/feat`, `/feat/values/<key>` | value lists |
+| `/api/vin/ckls`, `/cklx` | spans (`group`, `q`, `rec`, `uid`); index (`group`, `q`) |
+| `/api/vin/hash/stats`, `/hash/lookup`, `/hash/partners` | join costs |
+| `/api/vin/prsl/stats`, `/prsl/lookup` | candidate lists (`key`, or `left` / `center` / `right` as ids or names, or `uid`) |
+| `/api/vin/ccos`, `/ccos/matrix` | context cost tables |
+| `/api/vin/f0tr`, `/durt`, `/durt/<sound>`, `/tree_summary/<tag>` | trees |
+| `/api/vdb/recordings` | recording list (`q` takes any key; `sort` = name, duration, index, id, holes, units) |
+| `/api/vdb/waveform/<rec>`, `/audio/<rec>.wav`, `/unit_audio/<uid>.wav`, `/span_audio/<a>-<z>.wav` | drawing data and audio (`?vdb=` picks the file, e.g. `tom16.vdb`) |
+| `/api/vcf` | decoded voice config |
+| `/api/synth`, `/api/synth/stream`, `/api/synth/stream/status` | tracing |
 
 ## Layout
 
 ```text
 viz/
-├── app.py                  Flask app: all API routes, voice loading, worker proxy
-├── run_viz.py              Entry point (port 5000, host 0.0.0.0)
-├── requirements.txt        flask, frida (win32)
-├── worker.py               Standalone worker (superseded by monolith integration)
+├── app.py               Flask app: every route, engine lookup, trace reshaping
+├── run_viz.py           entry point
+├── requirements.txt     flask, numpy
 ├── parsers/
-│   ├── vin_parser.py       VIN RIFF parsing + all chunk decoders
-│   └── vdb_parser.py       VDB indx + u-law audio extraction
-├── frida_hooks/
-│   ├── manager.py          FridaManager: attach/detach/synthesize lifecycle
-│   └── viterbi_hook.js     Interceptor payload (prune / USEL / WSOLA hooks)
+│   └── voice.py         the one reader: VIN chunks, unit records by version, VDB (u-law, PCM16, SPZ), VCF, pitch marks
+├── check_voices.py      loads every voice and prints what it finds
+├── check_api.py         calls every read-only route for several voices
+├── check_page.py        headless browser pass over every tab (needs playwright + Chromium)
+├── frida_hooks/         Frida scripts for the VENDOR engine. Not used by the visualizer; kept here because
+│                        reveng/ and spfy/test/oracle/ load them by this path
 └── static/
-    ├── index.html          SPA shell, tab nav, voice selector
-    ├── css/main.css        Dark theme (warm muted palette)
+    ├── index.html
+    ├── css/main.css
     └── js/
-        ├── app.js          Tab routing, fetch helpers, AudioMgr, sortable tables
-        ├── vin-explorer.js
-        ├── vdb-explorer.js
-        ├── tree-viz.js
-        ├── synth-tracer.js  Frida batch tracer (tab 4)
-        ├── waveform.js
-        └── live-tracer.js   SSE client + browser-paced event queue (tab 5)
+        ├── app.js            tabs, fetch helpers, voice selector, jump box, audio manager, sortable tables
+        ├── vin-explorer.js   chunk viewers and the unit page
+        ├── vdb-explorer.js   recording list and detail
+        ├── waveform.js       canvas drawing: units, cuts, spans, pitch marks, cursor
+        ├── tree-viz.js       tree drawing
+        ├── voice-pages.js    Voice and VCF tabs
+        ├── synth-tracer.js   batch tracer
+        └── live-tracer.js    streamed tracer
 ```
 
-No build step. Edit any file under `static/` and refresh the browser - the
-Flask server serves `static/` with `Cache-Control: no-store` so hot-reload
-just works.
+No build step: edit a file under `static/` and reload. `static/` is served with caching off.
+
+`waveform.js` is caught by the repo's `wav*` ignore rule unless `.gitignore` carries an exception for it.
+
+## Checking a change
+
+```bash
+python viz/check_voices.py           # every voice loads; counts agree with the file's own
+python viz/check_api.py              # every route answers, for five voices in three languages
+python viz/check_page.py             # with the server running: every tab opens, no script errors
+```
+
+`check_voices.py` is the one to run first after touching `parsers/voice.py`: a wrong layout shows up there as a
+count that disagrees (`cnts` against the unit table, the `ccos` size against the label count, Tom's 1,621,241
+hash pairs).
+
+## Format notes the code relies on
+
+Kept short; the readers these were taken from are named at the top of `parsers/voice.py`.
+
+- VIN and VDB are XOR `0xCE` over the whole file. VCF is a nibble cipher (two bytes per character).
+- Unit records differ by version (`unit/vers`): 100004 to 100008, 23 to 30 bytes. Positions and lengths are in
+  **ms**. The sound is an index into the `ccos` label list; half-phone ids in `prsl` keys and `mean` rows index the
+  `feat` `name` list instead, which is a different order.
+- A join from unit N to N+1 is free when N+1's "continues" flag is set. After a cut the flag is 0 and the audio
+  position jumps.
+- Which half of a sound a unit is: the visualizer reads it from the recording (two units of one sound in a row
+  are left then right). The engine's own class uses uid parity; where the two disagree the half is marked `*`.
+- Stored pitch bytes are on a log scale. The Hz shown beside them is an estimate from a fit on Tom
+  (stored = -3.49 + 25.53 ln Hz).
+- `prsl` key = left x 10000 + centre x 100 + right, half-phone ids; the id one past the last name is the wildcard
+  of the back-off lists, shown as `*`.
+- `hash`: a pair (left, right) lives at cell `rows[right] + left` and counts only if that cell names `right`. A
+  pair that is not stored costs 1000.
+- `ckls` records are `{index, text, first unit, last unit (inclusive), recording name}`; `cklx` postings are
+  positions into the same group of `ckls`.
+- A 16 kHz `.vdb` may be SPZ storage (fmt tag `0x535A`): one losslessly coded entry per recording, decoded on
+  demand with `en-US/crysmara/build_tools/spz.py`.
 
 ## Troubleshooting
 
-- **"Frida not available"** - `pip install frida` on the machine running the
-  Flask app (or the remote worker, in remote mode).
-- **Tracer shows results from a different synthesis** - make sure you're on a
-  build that does the fresh detach/reattach per request. Concurrent jobs on
-  `Speechify.exe` will otherwise contaminate the hook output.
-- **404 on recording audio** - the VDB positional index is *not* the same as
-  the VIN `feat` stored_id. All lookups go through recording *name*; if you
-  see 404s, you're probably hitting an old code path that used the raw index.
-- **VDB explorer shows wrong data for a recording** - double-check the voice
-  dropdown. Voice data is cached per-name in `_voice_data`; restart the server
-  if you've rebuilt a `.vin`/`.vdb` while it was running.
-
-## Tips
-
-- Every table header is sortable - click to toggle asc/desc.
-- Every Play button uses a shared `AudioMgr` so starting one clip stops the
-  previous one. The gold playback cursor stays on the waveform through
-  pause/resume.
-- URL hashes (`#vin`, `#trees`, `#vdb`, `#tracer`) are deep-linkable. Tools
-  restore their last-viewed state on reload where it's cheap to do so.
-- In the Tracer, collapse word groups you don't care about to keep the
-  per-halfphone detail table manageable on long sentences.
+- **Tracer says spfy is not built** - build it (above), or point `SPFY_SYNTH_TRACE` at a traced binary.
+- **A voice is missing from the selector** - it needs `<lang>/<voice>/<voice>.vin` with a language folder named
+  like `en-US`; folders starting with `__` are skipped.
+- **A recording has no audio in the selected file** - 16 kHz SPZ files keep only the spans that units use, and
+  some index entries are empty; switch the file selector in the VDB tab.
+- **The page shows old data after a voice was rebuilt** - voices are cached per process; restart the server.

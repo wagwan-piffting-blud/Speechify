@@ -19,7 +19,7 @@ Inputs (existing-traces-only per D-05):
   spfy/test/oracle/traces/fe_tree/<id>.jsonl       -- relation graph (used for fe_evidence_trace_id)
   spfy/test/oracle/traces/fe_token/<id>.jsonl      -- FE token-stream (auxiliary)
   spfy/test/oracle/traces/accent_decision/<id>.jsonl -- per-syllable accent (auxiliary)
-  c:/tmp/spfy_build/src/cli/spfy_synth.exe         -- our pipeline (debug stream)
+  /home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth         -- our pipeline (debug stream)
   .planning/phases/02-dp-fidelity-closure/02-DP-AUDIT.jsonl -- frozen Phase 2 ledger
 
 Outputs:
@@ -49,7 +49,7 @@ PHASE2_LEDGER = (PROJECT_ROOT / ".planning" / "phases" /
                  "02-dp-fidelity-closure" / "02-DP-AUDIT.jsonl")
 
 # Our-pipeline binary + voice files (mirror audit_focused.py paths)
-SYNTH_EXE = Path("c:/tmp/spfy_build/src/cli/spfy_synth.exe")
+SYNTH_EXE = Path("/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth")
 VIN = PROJECT_ROOT / "en-US" / "tom" / "tom.vin"
 VDB = PROJECT_ROOT / "en-US" / "tom" / "tom8.vdb"
 VCF = PROJECT_ROOT / "en-US" / "tom" / "tom.vcf"
@@ -223,7 +223,7 @@ def _run_synth(text: str, timeout: float = 60.0) -> list[dict]:
     env = os.environ.copy()
     env["SPFY_SYNTH_DEBUG"] = "1"
     env["SPFY_FIRST_PHRASE_ONLY"] = "1"
-    out_wav = "c:/tmp/_fe_input_diff.wav"
+    out_wav = "/home/wags/ctmp/_fe_input_diff.wav"
     try:
         r = subprocess.run(
             [str(SYNTH_EXE), str(VIN), str(VDB), str(VCF), str(HPC),

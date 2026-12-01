@@ -707,6 +707,114 @@ int spfy_prosody_warp_unit(int16_t *buf, size_t n,
     return 0;
 }
 
+int spfy_prosody_warp_stretch(const int16_t *in, size_t n_in,
+                              const int16_t *periods, int n_marks,
+                              const float *target_hz, float max_semitones,
+                              int sample_rate, int16_t *out, size_t n_out)
+{
+    if (!in || !out || n_in == 0 || n_out == 0 || !periods || n_marks < 2
+        || sample_rate <= 0)
+        return -1;
+    int32_t *amark = (int32_t *)malloc((size_t)n_marks * sizeof *amark);
+    double  *ratio = (double *)malloc((size_t)n_marks * sizeof *ratio);
+    int32_t *space = (int32_t *)malloc((size_t)n_marks * sizeof *space);
+    double  *acc   = (double *)calloc(n_out, sizeof *acc);
+    double  *wsum  = (double *)calloc(n_out, sizeof *wsum);
+    int rc = -1;
+    if (!amark || !ratio || !space || !acc || !wsum) goto done;
+
+    int m = 0;
+    int32_t pos = 0;
+    for (int i = 0; i < n_marks; ++i) {
+        pos += periods[i] < 1 ? 1 : periods[i];
+        if (pos >= (int32_t)n_in) break;
+        amark[m++] = pos;
+    }
+    if (m < 2) goto done;
+    /* Head (to the first mark) and tail (past the last) keep their length;
+     * the marked span takes all of the stretch. */
+    const double head = (double)amark[0];
+    const double span_in = (double)(amark[m - 1] - amark[0]);
+    const double tail = (double)n_in - (double)amark[m - 1];
+    const double span_out = (double)n_out - head - tail;
+    if (!(span_in > 0.0) || !(span_out > 0.0)) goto done;
+    const double st = span_out / span_in;
+
+    const char *sv = spfy_env("SPFY_PROSODY_SOFT_ST");
+    const int soft = !(sv && *sv == '0');
+    double max_up = 0.0;
+    {
+        const char *u = spfy_env("SPFY_PROSODY_MAX_UP_ST");
+        if (u && *u) max_up = strtod(u, NULL);
+    }
+    for (int i = 0; i < m; ++i) {
+        double p = (double)(periods[i] < 1 ? 1 : periods[i]);
+        double natural = (double)sample_rate / p;
+        double r = 1.0;
+        if (target_hz && target_hz[i] > 0.0f)
+            r = (double)target_hz[i] / natural;
+        r = spfy_prosody_limit_ratio2(r, max_up, (double)max_semitones, soft);
+        if (!(r > 0.0)) r = 1.0;
+        ratio[i] = r;
+    }
+    const psola_geom_t geo = psola_geom(sample_rate);
+    for (int i = 0; i < m; ++i) {
+        int32_t d = (i + 1 < m) ? (amark[i + 1] - amark[i])
+                                : (amark[i] - amark[i - 1]);
+        space[i] = d < 1 ? 1 : d;
+    }
+
+    const double t_end = head + span_out;
+    double t = head;
+    int j = 0;
+    while (t <= t_end + 0.5) {
+        double s_in = head + (t - head) / st;
+        while (j + 1 < m && (double)amark[j + 1] <= s_in) ++j;
+        int jj = j;
+        if (jj + 1 < m && fabs((double)amark[jj + 1] - s_in)
+                          < fabs((double)amark[jj] - s_in))
+            ++jj;
+        int32_t L = space[jj];
+        if (L < geo.min_p) L = geo.min_p;
+        if (L > geo.max_p) L = geo.max_p;
+        int32_t c_in = amark[jj];
+        int32_t c_out = (int32_t)(t + 0.5);
+        for (int32_t k = -L; k <= L; ++k) {
+            int32_t si = c_in + k, di = c_out + k;
+            if (si < 0 || si >= (int32_t)n_in) continue;
+            if (di < 0 || di >= (int32_t)n_out) continue;
+            double w = 0.5 * (1.0 + cos(M_PI * (double)k / (double)L));
+            acc[di]  += (double)in[si] * w;
+            wsum[di] += w;
+        }
+        double step = (double)space[jj] / ratio[jj];
+        t += step < 1.0 ? 1.0 : step;
+    }
+
+    for (size_t i = 0; i < n_out; ++i) {
+        double v;
+        if (wsum[i] > 1e-12) {
+            v = acc[i] / wsum[i];
+        } else {
+            double s;
+            if ((double)i < head)       s = (double)i;
+            else if ((double)i > t_end) s = (double)i - (double)n_out + (double)n_in;
+            else                        s = head + ((double)i - head) / st;
+            int32_t si = (int32_t)(s + 0.5);
+            if (si < 0) si = 0;
+            if (si >= (int32_t)n_in) si = (int32_t)n_in - 1;
+            v = (double)in[si];
+        }
+        if (v > 32767.0) v = 32767.0;
+        if (v < -32768.0) v = -32768.0;
+        out[i] = (int16_t)(v < 0.0 ? -floor(-v + 0.5) : floor(v + 0.5));
+    }
+    rc = 0;
+done:
+    free(amark); free(ratio); free(space); free(acc); free(wsum);
+    return rc;
+}
+
 void spfy_psola_frac_response(double frac, int n_freq, const double *freq_hz,
                               int sample_rate, double *out_db)
 {

@@ -42,8 +42,8 @@ Inputs:
 Outputs:
     .planning/phases/02-dp-fidelity-closure/02-DP-AUDIT.jsonl   (rewritten)
     .planning/phases/02-dp-fidelity-closure/02-DP-AUDIT.jsonl.bak (prev)
-    c:/tmp/dp_audit/mismatches.csv  (1:1 mirror of new JSONL)
-    c:/tmp/dp_audit/per_phrase.csv  (aggregated per corpus_id)
+    /home/wags/ctmp/dp_audit/mismatches.csv  (1:1 mirror of new JSONL)
+    /home/wags/ctmp/dp_audit/per_phrase.csv  (aggregated per corpus_id)
 
 Stdout: per-class triage summary table (closed / phase3_handoff /
 engine_internal_accept counts before vs after).
@@ -66,7 +66,7 @@ DEFAULT_MM = PROJECT_ROOT / "spfy/test/results/02-dp-fidelity-closure" \
                           / "dp_mismatches.jsonl"
 DEFAULT_PHRASES = PROJECT_ROOT / "spfy/test/results/02-dp-fidelity-closure" \
                                 / "dp_replay_corpus.jsonl"
-DEFAULT_CSV_DIR = Path("c:/tmp/dp_audit")
+DEFAULT_CSV_DIR = Path("/home/wags/ctmp/dp_audit")
 
 SILENCE_SENTINEL_UID = 169578
 POOL_GEN_TC_THRESHOLD = 1e29

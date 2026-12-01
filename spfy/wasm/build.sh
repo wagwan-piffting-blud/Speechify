@@ -2,7 +2,8 @@
 # Emscripten build driver for the in-browser spfy demo.
 #
 # Prereqs:
-#   - emsdk installed and activated (`source ~/emsdk/emsdk_env.sh`).
+#   - emsdk installed and activated for this OS. The script sources
+#     emsdk_env.sh itself from $EMSDK, ~/Documents/emsdk or ~/emsdk.
 #   - Run from spfy/wasm/ (or anywhere - the script cds to its own dir).
 #
 # Outputs (in dist/):
@@ -18,8 +19,17 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if ! command -v emcmake >/dev/null 2>&1; then
-    echo "error: emcmake not in PATH. Activate emsdk first:" >&2
-    echo "  source ~/emsdk/emsdk_env.sh" >&2
+    for d in "${EMSDK:-}" "$HOME/Documents/emsdk" "$HOME/emsdk"; do
+        if [[ -n "$d" && -f "$d/emsdk_env.sh" ]]; then
+            EMSDK_QUIET=1 source "$d/emsdk_env.sh"
+            break
+        fi
+    done
+fi
+if ! command -v emcmake >/dev/null 2>&1; then
+    echo "error: emcmake not found. Install and activate emsdk for this OS:" >&2
+    echo "  cd ~/Documents/emsdk && ./emsdk install latest && ./emsdk activate latest" >&2
+    echo "  source ~/Documents/emsdk/emsdk_env.sh" >&2
     exit 1
 fi
 

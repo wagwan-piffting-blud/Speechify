@@ -1,2 +1,2 @@
 flask>=3.0
-frida; sys_platform == "win32"
+numpy

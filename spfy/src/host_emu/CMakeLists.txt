@@ -7,7 +7,7 @@
 #
 #   - spfy/src/fe_host/  (the only FE backend)          - phase 2 wiring
 #   - spfy/wasm/                                        - phase 4 cross-build
-#   - D:/Android/Spfy/app/src/main/cpp/CMakeLists.txt   - phase 4 NDK build
+#   - /mnt/d/Android/Spfy/app/src/main/cpp/CMakeLists.txt   - phase 4 NDK build
 #
 # Unlike src/host/, this target has NO 32-bit pointer-size gate. The
 # emulator IS the 32-bit-ness; the host build can be 64-bit.

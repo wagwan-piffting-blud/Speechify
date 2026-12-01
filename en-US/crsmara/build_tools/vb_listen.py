@@ -39,7 +39,7 @@ for _s in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-SYNTH = BUILD / "src" / "cli" / "spfy_synth.exe"
+SYNTH = BUILD / "src" / "cli" / "spfy_synth"
 # ⭐ VOICES ARE DISCOVERED, NOT LISTED. Every new arm used to need three edits
 # -- this dict, `build_voice.ps1`'s ValidateSet, and the `$Voice -in @(...)`
 # that picks the corpus branch -- and updating only some of them is a real bug

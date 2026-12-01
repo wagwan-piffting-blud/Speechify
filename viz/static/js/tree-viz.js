@@ -5,37 +5,38 @@ let currentTreeType = 'f0tr';
 async function loadTrees() {
     window._treesLoaded = true;
 
-    // Populate durt phone selector
+    // one duration tree per sound of THIS voice (the list differs per language)
     const sel = document.getElementById('durt-phone-select');
-    const phones = ["aa","ae","ah","ao","aw","ax","ay","b","ch","dx","d","dh",
-                    "eh","el","er","en","ey","f","g","hh","ih","ix","iy","jh",
-                    "k","l","m","n","ng","ow","oy","p","pau","r","s","sh","t",
-                    "th","uh","uw","v","w","xx","y","z","zh"];
-    phones.forEach(ph => {
+    const sum = await apiJson('/api/vin/tree_summary/durt');
+    window._durtQuestions = sum ? sum.questions.map(q => q.text) : [];
+    sel.innerHTML = '<option value="">Select sound...</option>';
+    (sum ? sum.trees : []).forEach(t => {
         const opt = document.createElement('option');
-        opt.value = ph;
-        opt.textContent = ph;
+        opt.value = t.phone || String(t.tree_idx);
+        opt.textContent = `${t.phone || '#' + t.tree_idx} (${t.n_leaves} leaves)`;
         sel.appendChild(opt);
     });
 
-    sel.addEventListener('change', () => {
-        if (sel.value) loadDurtTree(sel.value);
-    });
-
-    // Tree type tabs
-    document.querySelectorAll('.tree-tab').forEach(btn => {
-        btn.addEventListener('click', () => {
-            document.querySelectorAll('.tree-tab').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            currentTreeType = btn.dataset.tree;
-            const phoneSel = document.getElementById('durt-phone-select');
-            phoneSel.style.display = currentTreeType === 'durt' ? 'inline-block' : 'none';
-            if (currentTreeType === 'f0tr') loadF0trTree();
-            else if (phoneSel.value) loadDurtTree(phoneSel.value);
+    if (!window._treesWired) {
+        window._treesWired = true;
+        sel.addEventListener('change', () => {
+            if (sel.value) loadDurtTree(sel.value);
         });
-    });
+        document.querySelectorAll('.tree-tab').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.tree-tab').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentTreeType = btn.dataset.tree;
+                const phoneSel = document.getElementById('durt-phone-select');
+                phoneSel.style.display = currentTreeType === 'durt' ? 'inline-block' : 'none';
+                if (currentTreeType === 'f0tr') loadF0trTree();
+                else if (phoneSel.value) loadDurtTree(phoneSel.value);
+            });
+        });
+    }
 
-    loadF0trTree();
+    if (currentTreeType === 'f0tr') loadF0trTree();
+    else if (sel.value) loadDurtTree(sel.value);
 }
 
 async function loadF0trTree() {
@@ -50,15 +51,15 @@ async function loadF0trTree() {
 
     document.getElementById('tree-info').innerHTML =
         `f0tr: ${data.nodes.length} nodes (${branches.length} branches, ${leaves.length} leaves) | ` +
-        `Range: ${minMean.toFixed(1)} - ${maxMean.toFixed(1)} Hz | ` +
+        `Leaf range: ${minMean.toFixed(1)} - ${maxMean.toFixed(1)} | ` +
         `Labels: ${data.labels.length} | Questions: ${data.questions.length}`;
 
     renderTree(data, 'f0tr');
 }
 
 async function loadDurtTree(phone) {
-    const data = await apiJson(`/api/vin/durt/${phone}`);
-    if (!data) return;
+    const data = await apiTry(`/api/vin/durt/${encodeURIComponent(phone)}`);
+    if (!data || data.error) return;
 
     const leaves = data.nodes.filter(n => n.is_leaf);
     const branches = data.nodes.filter(n => !n.is_leaf);
@@ -66,9 +67,9 @@ async function loadDurtTree(phone) {
 
     document.getElementById('tree-info').innerHTML =
         `durt/${phone}: ${data.nodes.length} nodes (${branches.length} branches, ${leaves.length} leaves) | ` +
-        `Duration range: ${Math.min(...means).toFixed(1)} - ${Math.max(...means).toFixed(1)} (x0.5ms)`;
+        `Leaf range: ${Math.min(...means).toFixed(1)} - ${Math.max(...means).toFixed(1)}`;
 
-    renderTree({nodes: data.nodes, labels: [], questions: []}, 'durt');
+    renderTree({nodes: data.nodes, labels: [], questions: window._durtQuestions || []}, 'durt');
 }
 
 function renderTree(data, type) {

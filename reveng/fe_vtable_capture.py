@@ -10,7 +10,7 @@ Usage:
         --hook viz/frida_hooks/fe_vtable_hook.js \\
         --target bin/spfy_dumpwav.exe \\
         --out spfy/build/fe_vtable_trace.jsonl \\
-        -- "Hello from the front end test." c:/tmp/fe_probe.wav
+        -- "Hello from the front end test." /home/wags/ctmp/fe_probe.wav
 """
 
 import argparse

@@ -6,6 +6,8 @@
 
 #include <stddef.h>
 
+#include "spfy_update.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -56,7 +58,7 @@ typedef struct {
         char      name[64];
         char      sha256[65];
         long long bytes;
-    } files[8];
+    } files[SPFY_UPD_MAX_FILES];
 } spfy_upd_local_voice;
 
 void spfy_upd_local_voice_read(const char *voice_dir, spfy_upd_local_voice *lv);

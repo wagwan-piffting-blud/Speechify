@@ -12,6 +12,7 @@ commands.txt
 reveng/att/
 *.json*
 !tom_vin_structure.json
+!en-US/crysmara/build_tools/data/*.json
 !spfy/test/oracle/corpus.jsonl
 wav*
 !spfy/src/**/wav.c
@@ -25,8 +26,6 @@ wav*
 !demos/*.wav
 !demos/**/*.wav
 !demos/manifest.json
-tom16.vdb
-en-US/tom/tom16.vdb
 diagnostics/
 !reveng/voice_cloning/tom_16k/*.wav
 !reveng/voice_cloning/rvc_input_flashsr/
@@ -41,39 +40,29 @@ installer/dist/
 *.phn
 *.mp3
 examples/
-reveng/spfy4/
 generate_*archive.bat
 *.obj
 !voice.json
-
-# The engine reference for the audio parity gate. Tom's set is flat; every
-# other voice nests one level down (engine_ref/<voice>/), so the gate can be
-# run for any voice on a machine without the proprietary engine.
+**/**/.s2m-enable
+spfy/test/sapi_wine/*.exe
 !spfy/test/oracle/engine_ref/
 !spfy/test/oracle/engine_ref/*.wav
 !spfy/test/oracle/engine_ref/.engine_key
 !spfy/test/oracle/engine_ref/**/*.wav
 !spfy/test/oracle/engine_ref/**/.engine_key
-
-# --- spfy GUI (Tauri) ---
-# Build output only. The sources -- src-tauri/{Cargo.toml,Cargo.lock,build.rs,
-# src,capabilities,tauri.conf.json}, web/ and package{,-lock}.json -- ARE
-# tracked.
-#
-# Cargo.lock IS tracked, deliberately: this is a BINARY crate, not a library,
-# and the Rust convention for an application is to commit the lock so a build
-# six months from now resolves the same ~400 crates. gen/ is not -- tauri-build
-# regenerates it from capabilities/ on every build.
 spfy/gui/node_modules/
 spfy/gui/src-tauri/target/
 spfy/gui/src-tauri/gen/
-
-# ⚠ The root `*.json*` rule on line 14 swallows tauri.conf.json,
-# capabilities/default.json and package.json -- every one of which is a SOURCE
-# file this app does not build without. Caught by `git status` showing the .rs
-# and .html but silently not the .json. Re-include them explicitly.
 !spfy/gui/package.json
 !spfy/gui/package-lock.json
 !spfy/gui/src-tauri/tauri.conf.json
 !spfy/gui/src-tauri/capabilities/
 !spfy/gui/src-tauri/capabilities/*.json
+reveng/spfy4/data
+reveng/spfy4/tools/spfy2
+!reveng/s215/wave_compare.py
+!spfy/test/diff/wav_diff.py
+!spfy/tools/ratefx/train/detector.pkl
+reveng/spfy4/tools/voicebuild/vb_hash_pack
+reveng/spfy4/tools/voicebuild/vb_hash_cost
+reveng/spfy4/tools/voicebuild/*.exe

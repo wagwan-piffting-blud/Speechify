@@ -6,9 +6,9 @@ from pathlib import Path
 import psutil
 from tqdm import tqdm
 
-EXE = r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe"
-TRACE = Path(r"C:\tmp\fe_recomp\trace.txt")
-OUT = Path(r"C:\tmp\fe_recomp\trace_wav")
+EXE = r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth"
+TRACE = Path(r"/home/wags/ctmp/fe_recomp/trace.txt")
+OUT = Path(r"/home/wags/ctmp/fe_recomp/trace_wav")
 
 
 def run(txt):
@@ -25,7 +25,7 @@ def run(txt):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     TRACE.unlink(missing_ok=True)
-    texts = sorted(Path(r"D:\__crs\wayback_by_speaker\tom").glob("*.txt"))
+    texts = sorted(Path(r"/mnt/d/__crs/wayback_by_speaker/tom").glob("*.txt"))
     with ThreadPoolExecutor(max_workers=12) as ex:
         rcs = list(tqdm(ex.map(run, texts), total=len(texts), desc="trace"))
     lines = set(TRACE.read_text().split()) if TRACE.exists() else set()

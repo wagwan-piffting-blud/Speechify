@@ -212,7 +212,7 @@ The manifest lives at
 `https://github.com/wagwan-piffting-blud/Speechify/releases/download/updates/update.json`,
 a rolling tag, so the URL baked into every binary ever shipped keeps working.
 Point the checker somewhere else with `SPFY_UPDATE_URL`, including at a local
-file: `spfy_update --url file:///C:/tmp/update.json --check`.
+file: `spfy_update --url file:///home/wags/ctmp/update.json --check`.
 
 Publishing, for the maintainer: `installer/updates/make_manifest.py` writes
 `update.json`, `installer/updates/pack_voices.py` builds the voice zips and the
@@ -243,8 +243,9 @@ Start-Process 'C:\Windows\SysWOW64\regsvr32.exe' `
 ```
 
 After registration, "Speechify - tom", plus any other voice folder under
-`%USERPROFILE%\Documents\Speechify\en-US\`, appears in Balabolka, Narrator and
-similar.
+`%USERPROFILE%\Documents\Speechify\<lang>\` (`en-US`, `es-MX`, `fr-CA`, ...),
+appears in Balabolka, Narrator and similar, with the language and gender of its
+VCF.
 
 ### Linux / macOS
 
@@ -388,10 +389,20 @@ What changes between the rates, and what does not:
   ~20 ms; durations agree within 0.35%, and once each join's offset is taken out
   the downsampled 16 kHz render correlates with the 8 kHz one at NCC 0.93-0.99.
 
-Warning: `tom16.vdb` in this repo is **not** a SpeechWorks file. It is an
-AudioSR super-resolution of the 8 kHz database, so its content above 4 kHz is
-generated, not recorded. It is fine for exercising the code path and worthless
-as evidence about the voice.
+Warning: `tom16.vdb` in this repo is **not** a SpeechWorks file. It is `tom8.vdb`
+extended by a bandwidth-extension model trained on Tom's own voice (2026-10-29,
+replacing an earlier AudioSR bank):
+
+- An AP-BWE model learned Nuance Vocalizer Expressive Tom's 22 kHz recordings,
+  fed through a simulated `tom8` channel.
+- Its 4-8 kHz band is rebuilt by spectral band replication: the model's 1-3 kHz
+  band, shifted up and shaped to the model's smoothed envelope.
+- A gate keeps hiss out of pauses, and a 50 Hz high-pass removes the slow drifts
+  that clicked at unit edges.
+
+It sounds far more natural than the AudioSR bank, but everything above 4 kHz is
+still predicted, not recorded. It is right for listening and for exercising the
+16 kHz code path; it is not evidence about the voice SpeechWorks shipped.
 
 A 9-positional legacy form also exists, taking explicit
 `hpclass / vocab / fe_tables_a / fe_tables_b` paths between the voice triplet

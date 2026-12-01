@@ -13,6 +13,11 @@ void spfy_vin_free(spfy_vin_t *v)
 void spfy_vdb_free(spfy_vdb_t *v)
 {
     if (!v) return;
+    if (v->spz_cache) {
+        for (uint32_t i = 0; i < v->spz_n; ++i) free(v->spz_cache[i]);
+        free(v->spz_cache);
+        v->spz_cache = NULL;
+    }
     spfy_release_file(v->bytes, v->n_bytes, v->mapped);
     free(v->indx_entries);
     v->bytes = NULL; v->n_bytes = 0; v->mapped = 0;

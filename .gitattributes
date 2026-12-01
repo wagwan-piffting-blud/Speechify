@@ -3,3 +3,10 @@
 # these back to LF on every commit/checkout cycle.
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Voice files over GitHub's 100 MiB per-file limit go through Git LFS: the
+# 16 kHz banks (106 to 175 MiB) and the Speechify 2 models (174 to 320 MiB).
+# A checkout without LFS (actions/checkout's default) holds a small pointer
+# file in their place; pack_voices.py treats a pointer as "not here".
+[a-z][a-z]-[A-Z][A-Z]/*/*16.vdb filter=lfs diff=lfs merge=lfs -text
+*.s215 filter=lfs diff=lfs merge=lfs -text

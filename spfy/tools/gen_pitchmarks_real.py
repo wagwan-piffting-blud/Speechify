@@ -285,7 +285,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=20)
     ap.add_argument("--limit", type=int, default=0,
                     help="only process the first N recordings (smoke test)")
-    ap.add_argument("--cache", type=Path, default=Path(r"C:\tmp\vdb_plain.bin"))
+    ap.add_argument("--cache", type=Path, default=Path(r"/home/wags/ctmp/vdb_plain.bin"))
     ap.add_argument("--rate", type=int, default=SR)
     args = ap.parse_args()
 

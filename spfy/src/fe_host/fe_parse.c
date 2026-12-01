@@ -133,7 +133,7 @@ static int p_parse_accent(parser_t *p, char *buf, size_t buf_sz) {
  * productions ============================================================ */
 
 static int parse_pau(parser_t *p, fe_parsed_t *out, int post_word,
-                     int phrase_id, int post_in_utt) {
+                     int phrase_id, int post_in_utt, int *out_pv) {
     /* "pau(p" int ")" - already saw "pau"; consume "(p", digits, ")". */
     if (!p_expect_lit(p, "(")) return 0;
     if (!p_expect_lit(p, "p")) return 0;
@@ -147,6 +147,7 @@ static int parse_pau(parser_t *p, fe_parsed_t *out, int post_word,
         p->err = 1; p->err_msg = "pau duration"; return 0;
     }
     if (!p_expect_lit(p, ")")) return 0;
+    if (out_pv) *out_pv = is_default ? -1 : dur;
     if (out) {
         if (out->n_words == 0 && !post_word) {
             out->pause_before_ms = dur;
@@ -532,8 +533,12 @@ static void fe_compute_pau_targets(fe_parsed_t *out) {
                 fe_dur_step(&c, w->phonemes[ph].duration, NULL, NULL);
             if (w->pause_after_ms != 0 && wi + 1 < out->n_words
                 && out->words[wi + 1].phrase_id == pid) {
+                int ms0 = c.ms;
                 fe_dur_step(&c, w->pause_after_ms, &h1, &h2);
                 w->pause_after_target_ms = fe_pau_target_ms(h1, h2);
+                if (spfy_env("SPFY_FE_DUR_MODEL"))
+                    fprintf(stderr, "[dur_model] inline pau after word %d: clock %d ms, p %d, target %.9g\n",
+                            wi, ms0, w->pause_after_ms, (double)w->pause_after_target_ms);
             }
         }
 
@@ -615,6 +620,13 @@ int fe_parse_tagged_output(const char *tagged, fe_parsed_t *out) {
         /* Word count at this utterance's start, so a pau can be classed as
          * leading/trailing WITHIN the utterance rather than globally. */
         int words_at_utt_start = out->n_words;
+        /* An FE `pau(pN)` after a word, held until the NEXT word of the same
+         * utterance arrives: only then is it an inline pau (one unit pair
+         * inside the phrase, as the engine plays the digit-group pause in
+         * "555 pau(p?d) 1212"), otherwise it is the trailing pad. Dropping it
+         * cost Tom and Mara every phone number. SPFY_FE_INLINE_PAU_LEGACY=1
+         * restores the drop. */
+        int pend_word = -1, pend_pv = 0;
 
         for (;;) {
             p_skip_ws(p);
@@ -658,14 +670,24 @@ int fe_parse_tagged_output(const char *tagged, fe_parsed_t *out) {
                     continue;
                 }
                 int post = (out->n_words > 0);
+                int pv = 0;
                 if (!parse_pau(p, out, (post != 0),
                                phrase_id_for_this_utt,
-                               (out->n_words > words_at_utt_start)))
+                               (out->n_words > words_at_utt_start), &pv))
                     goto fail;
+                if (out->n_words > words_at_utt_start
+                    && !spfy_env("SPFY_FE_INLINE_PAU_LEGACY")) {
+                    pend_word = out->n_words - 1;
+                    pend_pv   = (pv < 0) ? FE_PAU_INLINE_DEFAULT_P : pv;
+                }
                 continue;
             }
             if (p_peek(p) == '<') {
                 p->p++;
+                if (pend_word >= 0 && pend_word == out->n_words - 1
+                    && out->words[pend_word].pause_after_ms == 0)
+                    out->words[pend_word].pause_after_ms = pend_pv;
+                pend_word = -1;
                 if (!parse_word(p, out)) goto fail;
                 /* Tag the just-parsed word with the current utterance index. */
                 if (out->n_words > 0) {

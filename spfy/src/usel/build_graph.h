@@ -216,7 +216,7 @@ uint32_t spfy_cart_feature_q4(uint32_t       ctx3,
  * per-slot SP_target indices that double as q_type 1/2/7/8/9 inputs to
  * the durt/f0tr CART trees. Validated bit-exact (822/822) against
  * captured `inner_scorer.sp_target` over the 30-text corpus by the
- * Python reference at `c:/tmp/sp_target_full.py`.
+ * Python reference at `/home/wags/ctmp/sp_target_full.py`.
  *
  * Indexed in the engine's cost-formula order (matches inner_scorer hook):
  *   sp[0] = workspace+0x2c = sylInPhrase   (matrix 0 row, q_type 2)

@@ -20,7 +20,7 @@ The CPU core, memory model, PE loader, and Win32 import shims are
 direct copies of the donor codebase that already powers two adjacent
 audio engines:
 
-- **`_emu`** at `D:/Programs/Audacity242/Plug-Ins/_emu/` - 32-bit
+- **`_emu`** at `/mnt/d/Programs/Audacity242/Plug-Ins/_emu/` - 32-bit
   x86 VST/LADSPA host that runs ~326 of 340 plugin DLLs headless
   (in-browser and natively). The README there documents the four
   x87 bugs and how they were tracked down via the `sc4` compressor

@@ -2,7 +2,7 @@
 
 `python feoracle.py "the cat sat on the mat"` returns the engine FE
 output for an arbitrary input text. SHA1(input_text)-keyed cache at
-c:/tmp/feoracle_cache/<sha1>.json keeps repeated lookups fast.
+/home/wags/ctmp/feoracle_cache/<sha1>.json keeps repeated lookups fast.
 
 The cache entry has integrity metadata:
 
@@ -58,7 +58,7 @@ from typing import Optional
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RUN_FRIDA = PROJECT_ROOT / "spfy" / "test" / "oracle" / "run_frida_capture.py"
 TRACE_ROOT = PROJECT_ROOT / "spfy" / "test" / "oracle" / "traces"
-CACHE_DIR = Path("c:/tmp/feoracle_cache")
+CACHE_DIR = Path("/home/wags/ctmp/feoracle_cache")
 STALE_TTL = timedelta(days=7)
 
 HOOKS = ("fe_token", "fe_tree", "prsl_slot", "accent_decision", "cart_walks")

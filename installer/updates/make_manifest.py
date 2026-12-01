@@ -3,7 +3,7 @@
 
     # after packing voices
     python installer/updates/make_manifest.py \
-        --engine-version 2026.08.22 --catalog C:\\tmp\\spfy_voice_dist\\voices.json \
+        --engine-version 2026.08.22 --catalog /home/wags/ctmp/spfy_voice_dist/voices.json \
         -o update.json
 
     # engine-only publish: keep the voice catalog that is already live

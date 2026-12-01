@@ -36,7 +36,7 @@ User-driven sweep procedure (this script is step 3 of 5):
   1. Start Speechify.exe (server) on Windows
   2. python spfy/test/oracle/fe_sweep_corpus.py
   3. python spfy/test/oracle/run_frida_capture.py \\
-         --hook fe_tree --corpus c:/tmp/fe_sweep_corpus.jsonl
+         --hook fe_tree --corpus /home/wags/ctmp/fe_sweep_corpus.jsonl
   4. python spfy/tools/fe_sweep_aggregate.py        <-- you are here
   5. python spfy/tools/baked_fe_to_c.py
 """

@@ -1,5 +1,25 @@
 # Speechify/spfy Changelog
 
+## 2026-12-01
+
+- **It has officially been one year since the original Speechify for Windows patch was released on Internet Archive!** The patch has been downloaded and used by a large number of people over the past year, and has been a great success in terms of getting Speechify Tom working on modern Windows devices. Thank you to everyone who has supported the project and provided feedback over the past year. The project is still actively maintained, and I am always looking for ways to improve it. If you have any suggestions or feedback, please feel free to open an issue on the repository.
+
+- **Speechify 2.1.5 reverse engineering update.** The spfy engine has been updated to include a new feature that allows for more accurate unit selection in Speechify 2 mode. Note this is **SEPARATE** from Speechify 4 mode, which was mostly pitch modification and WRONG. Please see the now obsolete [SPEECHIFY_4_FINDINGS.md](SPEECHIFY_4_FINDINGS.md) and NEW [SPEECHIFY_2_FINDINGS.md](SPEECHIFY_2_FINDINGS.md) for more information on the differences between the two modes, and how to use them. The new 2.1.5 feature is still in active development, and may not be fully stable yet. However, the models are now more accurate than ever before, and should produce MUCH more natural-sounding and accurate to NOAA Weather Radio speech in Speechify 2 mode. Please report any issues you encounter with this feature in the repository issue tracker.
+
+- **A LOT of additional notes.** The repository has been updated to add over 800 new files this commit, mostly scripts, notes, etc. from the last month or so. These files are mainly relating to the Speechify 2.1.5 reverse engineering process, and are intended to provide more context and information for those interested in the inner workings of the engine. If you have trouble finding a certain file, please use the search function in your code editor or IDE/GitHub to locate it. The notes are organized into folders based on their content, and are mostly Claude output, so proceed with caution. Please feel free to explore the notes and provide feedback on their usefulness or clarity.
+
+- **Various spfy updates.** The spfy engine has been updated to include a number of bug fixes and improvements, including better handling of certain edge cases, improved performance, and the new 2.1.5 statistical model support. Please see the [SPEECHIFY_2_FINDINGS.md](SPEECHIFY_2_FINDINGS.md) for more information on the new features and improvements in this update.
+
+- **Voice bank/lineup changes.** The following voices are now obsolete and should not be used if you can help it:
+
+  - **AI Mara**, **CRS Mara** - This voice has been replaced with a new and improved "CrysMara" voice, which uses Crystal as a proper base. CrysMara also includes the statistical model support from the 2.1.5 reverse engineering update, and is intended to be a more natural-sounding and accurate voice than the original AI Mara.
+
+  - **CRS Tom** - Similar to the Mara voice, CRS Tom has been replaced with a new and improved "TomNOAA" voice, which uses a slightly modified version of Tom as a base. TomNOAA also includes the statistical model support from the 2.1.5 reverse engineering update, and is intended to be a more natural-sounding and accurate voice than the original CRS Tom.
+
+  - **AI Craig** - Replaced with MikeCraig, which uses Craig as a base. No model for this voice as there is not enough data to make one with.
+
+---
+
 ## 2026-10-26
 
 - **SAPI markup no longer splits a sentence in two.** With SAPI parsing the XML, every tag that changes the voice state (volume, emphasis, spelling) hands the engine a separate piece of text, and the SAPI DLLs spoke each piece as its own sentence. `<volume level="0">A...</volume>The National Weather Service in Paducah has issued a` came out with "The National Weather Service" starting over as a new sentence, where the original Speechify reads it as one. Both SAPI DLLs now speak consecutive pieces as one utterance, carrying the volume changes inline, and SAPI word events still point at the right characters. Rate and pitch changes, `<silence>`, `<bookmark>` and `<pron>` still start a new piece. `SPFY_SAPI_NO_MERGE=1` restores the old behavior. Thanks to GitHub user @InternOfCEOs for reporting this issue.

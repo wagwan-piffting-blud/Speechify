@@ -1,6 +1,6 @@
 @echo off
 REM Refresh the SAPI voice list. Run after dropping new voice folders
-REM into %USERPROFILE%\Documents\Speechify\en-US\.
+REM into %USERPROFILE%\Documents\Speechify\<lang>\ (en-US, es-MX, fr-CA, ...).
 REM
 REM Self-elevates via UAC because regsvr32 writes to HKLM. The 32-bit
 REM regsvr32 is required for our 32-bit COM DLL; where it LIVES depends
@@ -104,21 +104,24 @@ REM it. spfy_sapi.c's scan_and_register_voices() `continue`s past every
 REM mismatch without a word, so a voice that does not appear gives the user
 REM nothing to go on. This mirrors its rules exactly:
 REM
-REM   <Documents>\Speechify\en-US\<dir>\<dir>.vin + <dir>8.vdb + <dir>.vcf
+REM   <Documents>\Speechify\<lang>\<dir>\<dir>.vin + <dir>8.vdb + <dir>.vcf
+REM
+REM where <lang> is any folder shaped like a language tag: two letters, '-',
+REM then two or more letters or digits.
 REM
 REM ⚠ The FOLDER NAME must equal the file basenames. "CRS Mara\crsmara.vin"
 REM registers nothing, and neither does a folder named after a build arm.
 REM ------------------------------------------------------------------
 call :docsdir
-echo   Scanning %DOCS%\Speechify\en-US\
-if not exist "%DOCS%\Speechify\en-US\" (
-    echo     ^(that folder does not exist -- create it and put voice folders in it^)
+echo   Scanning %DOCS%\Speechify\^<lang^>\
+if not exist "%DOCS%\Speechify\" (
+    echo     ^(%DOCS%\Speechify does not exist -- create it, then en-US\ inside it^)
     echo.
     goto :afterscan
 )
 set /a VOK=0
 set /a VBAD=0
-for /d %%D in ("%DOCS%\Speechify\en-US\*") do call :checkvoice "%%~nxD"
+for /f "delims=" %%L in ('dir /b /ad "%DOCS%\Speechify" 2^>nul ^| findstr /r /i "^[a-z][a-z]-[a-z0-9][a-z0-9][a-z0-9]*$"') do call :checklang "%%L"
 echo     %VOK% registerable, %VBAD% incomplete
 if %VOK%==0 (
     echo.
@@ -207,18 +210,23 @@ if not defined DOCS set "DOCS=%USERPROFILE%\Documents"
 if not exist "%DOCS%\" set "DOCS=%USERPROFILE%\Documents"
 goto :eof
 
-REM :checkvoice <folder name> -- does this folder satisfy the DLL's rule?
+REM :checklang <lang folder> -- check every voice folder inside it.
+:checklang
+for /d %%D in ("%DOCS%\Speechify\%~1\*") do call :checkvoice "%~1" "%%~nxD"
+goto :eof
+
+REM :checkvoice <lang> <folder name> -- does this folder satisfy the DLL's rule?
 :checkvoice
-set "VD=%DOCS%\Speechify\en-US\%~1"
+set "VD=%DOCS%\Speechify\%~1\%~2"
 set "VMISS="
-if not exist "%VD%\%~1.vin"  set "VMISS=%VMISS% %~1.vin"
-if not exist "%VD%\%~18.vdb" set "VMISS=%VMISS% %~18.vdb"
-if not exist "%VD%\%~1.vcf"  set "VMISS=%VMISS% %~1.vcf"
+if not exist "%VD%\%~2.vin"  set "VMISS=%VMISS% %~2.vin"
+if not exist "%VD%\%~28.vdb" set "VMISS=%VMISS% %~28.vdb"
+if not exist "%VD%\%~2.vcf"  set "VMISS=%VMISS% %~2.vcf"
 if not defined VMISS (
-    echo     [ok]      %~1
+    echo     [ok]      %~1\%~2
     set /a VOK+=1
 ) else (
-    echo     [SKIPPED] %~1  -- missing:%VMISS%
+    echo     [SKIPPED] %~1\%~2  -- missing:%VMISS%
     set /a VBAD+=1
 )
 goto :eof

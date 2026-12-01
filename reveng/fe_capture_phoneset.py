@@ -23,10 +23,10 @@ from pathlib import Path
 
 ROOT       = Path(__file__).resolve().parents[1]
 HOOK       = ROOT / "viz/frida_hooks/fe_parsephoneme_hook.js"
-DUMPWAV    = ROOT / "bin/spfy_dumpwav.exe"
+DUMPWAV    = ROOT / "bin/spfy_dumpwav"
 CORPUS     = ROOT / "spfy/test/oracle/corpus.jsonl"
 OUT_JSON   = ROOT / "spfy/build/fe_phoneset.json"
-TMP_WAV    = "c:/tmp/fe_phoneset_probe.wav"
+TMP_WAV    = "/home/wags/ctmp/fe_phoneset_probe.wav"
 TARGET_PROC = "Speechify.exe"
 
 

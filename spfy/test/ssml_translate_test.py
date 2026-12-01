@@ -7,7 +7,7 @@ this feature owns. Everything after it -- spfy_etags_resolve, the \\!pN pause
 splice, <pron sym=...> -- was already tested by whatever tests those tags.
 
     python spfy/test/ssml_translate_test.py
-    python spfy/test/ssml_translate_test.py --exe C:\\tmp\\spfy_build32\\src\\cli\\spfy_synth.exe
+    python spfy/test/ssml_translate_test.py --exe /home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth
 
 Exit 0 when every case passes, 1 otherwise.
 """
@@ -257,7 +257,7 @@ def run(exe, voice, text, wav, txt):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", default=r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe")
+    ap.add_argument("--exe", default=r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth")
     ap.add_argument("--voice", default="tom")
     args = ap.parse_args()
 

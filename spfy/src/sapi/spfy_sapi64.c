@@ -17,6 +17,7 @@
 #include "sapiddk_min.h"
 #include "sapi_phone_table.h"
 #include "sapi_frag_merge.h"
+#include "sapi_voice_lang.h"
 #include "pitch_shift.h"
 #include "time_stretch.h"
 
@@ -32,7 +33,12 @@ typedef struct {
     LONG               refcount;
     ISpObjectToken    *pToken;
     WCHAR              voice_name[64];
+    WCHAR              voice_lang[16];
     int                voice_resolved;
+    /* Speechify 2 mode: requested by a .s2m-enable file in the voice folder
+     * or SPFY_2_MODE=1 (SPFY_2_MODE=0 wins); the model beside the voice
+     * never switches it on by itself. s2m16 when <name>16.vdb is there. */
+    int                s2m, s2m16;
 } SpfyEngine64;
 
 #define IMPL_FROM_TTS(p)   ((SpfyEngine64 *)(((char *)(p)) - offsetof(SpfyEngine64, tts_iface)))
@@ -160,21 +166,70 @@ static int locate_synth_exe(WCHAR *out, size_t out_n)
     return 0;
 }
 
+/* The voice folder: %SPFY_SAPI_VOICE_ROOT%\<name> when set (a test harness
+ * loading a copy without registering anything), else
+ * <Documents>\Speechify\<lang>\<name>. */
+static int voice_dir_w(const WCHAR *name, const WCHAR *lang, WCHAR *out,
+                       size_t out_n)
+{
+    WCHAR root[MAX_PATH] = {0};
+    DWORD n = GetEnvironmentVariableW(L"SPFY_SAPI_VOICE_ROOT", root, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        WCHAR project[MAX_PATH];
+        if (!get_documents_speechify(project, MAX_PATH)) return 0;
+        _snwprintf(root, MAX_PATH - 1, L"%ls\\%ls", project, lang);
+    }
+    _snwprintf(out, out_n - 1, L"%ls\\%ls", root, name);
+    return 1;
+}
+
+/* The helper refused to speak: Speechify 2 mode asked for and the voice's
+ * model unusable. A message box says why (the helper's own words, in the
+ * file), once per reason in this process (SPFY_SAPI_NO_MSGBOX=1: no box, for
+ * unattended hosts). */
+static void s2m_model_box(const WCHAR *err_path)
+{
+    static char shown[768];
+    char why[768] = {0}, msg[1024];
+    DWORD got = 0;
+    HANDLE h = CreateFileW(err_path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        if (!ReadFile(h, why, sizeof why - 1, &got, NULL)) got = 0;
+        CloseHandle(h);
+    }
+    why[got] = 0;
+    if (!why[0]) _snprintf(why, sizeof why - 1, "the voice's model cannot be used");
+    if (strcmp(shown, why) == 0
+            || GetEnvironmentVariableW(L"SPFY_SAPI_NO_MSGBOX", NULL, 0) != 0)
+        return;
+    memcpy(shown, why, sizeof shown);
+    _snprintf(msg, sizeof msg - 1,
+              "Speechify 2 mode cannot speak with this voice:\n\n%s.\n\n"
+              "Nothing is spoken until the model is there, or the mode is off.", why);
+    msg[sizeof msg - 1] = 0;
+    MessageBoxA(NULL, msg, "spfy: Speechify 2 mode",
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+}
+
 /* Run spfy_synth.exe synchronously. */
-static int run_synth_subprocess(const WCHAR *exe, const WCHAR *voice_name,
+static int run_synth_subprocess(const WCHAR *exe, const SpfyEngine64 *impl,
                                 const char  *utf8_text,
                                 const WCHAR *out_wav,
                                 const WCHAR *out_events,
                                 float        selection_st)
 {
-    WCHAR project[MAX_PATH];
+    const WCHAR *voice_name = impl->voice_name;
+    WCHAR project[MAX_PATH], vdir[MAX_PATH] = {0};
     if (!get_documents_speechify(project, MAX_PATH)) return -1;
+    if (!voice_dir_w(voice_name, impl->voice_lang, vdir, MAX_PATH)) return -1;
 
     WCHAR vin[MAX_PATH], vdb[MAX_PATH], vcf[MAX_PATH];
     WCHAR hpc[MAX_PATH], vocab[MAX_PATH], tab_a[MAX_PATH], tab_b[MAX_PATH];
-    _snwprintf(vin,   MAX_PATH, L"%ls\\en-US\\%ls\\%ls.vin",  project, voice_name, voice_name);
-    _snwprintf(vdb,   MAX_PATH, L"%ls\\en-US\\%ls\\%ls8.vdb", project, voice_name, voice_name);
-    _snwprintf(vcf,   MAX_PATH, L"%ls\\en-US\\%ls\\%ls.vcf",  project, voice_name, voice_name);
+    _snwprintf(vin,   MAX_PATH, L"%ls\\%ls.vin",  vdir, voice_name);
+    _snwprintf(vdb,   MAX_PATH, L"%ls\\%ls%ls.vdb", vdir, voice_name,
+               impl->s2m16 ? L"16" : L"8");
+    _snwprintf(vcf,   MAX_PATH, L"%ls\\%ls.vcf",  vdir, voice_name);
     /* Empty hpclass arg -> spfy_synth derives the table from this voice's
      * own VIN. */
     hpc[0] = L'\0';
@@ -188,12 +243,13 @@ static int run_synth_subprocess(const WCHAR *exe, const WCHAR *voice_name,
     if (!wtxt) return -1;
     MultiByteToWideChar(CP_UTF8, 0, utf8_text, -1, wtxt, wn);
 
-    size_t cmd_cap = (size_t)wn + MAX_PATH * 9 + 64;
+    size_t cmd_cap = (size_t)wn + MAX_PATH * 9 + 96;
     WCHAR *cmd = (WCHAR *)malloc(cmd_cap * sizeof(WCHAR));
     if (!cmd) { free(wtxt); return -1; }
     _snwprintf(cmd, cmd_cap,
-        L"\"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\"",
-        exe, vin, vdb, vcf, hpc, vocab, tab_a, tab_b, wtxt, out_wav);
+        L"\"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\" \"%ls\"%ls%ls",
+        exe, vin, vdb, vcf, hpc, vocab, tab_a, tab_b, wtxt, out_wav,
+        impl->s2m ? L" --s2m" : L"", impl->s2m16 ? L" --16k" : L"");
     free(wtxt);
 
     LPWCH base_env = GetEnvironmentStringsW();
@@ -212,7 +268,14 @@ static int run_synth_subprocess(const WCHAR *exe, const WCHAR *voice_name,
         pit_len = _snwprintf(pit_var, 64, L"SPFY_PITCH_SEMITONES=%.3f",
                              (double)selection_st);
     }
-    size_t total = base_n + (size_t)wev_len + 1
+    /* A Speechify 2 mode model problem comes back in this file, exit code 3. */
+    WCHAR err_path[MAX_PATH + 8];
+    WCHAR err_var[MAX_PATH + 64];
+    _snwprintf(err_path, MAX_PATH + 7, L"%ls.err", out_wav);
+    err_path[MAX_PATH + 7] = 0;
+    int err_len = _snwprintf(err_var, MAX_PATH + 64,
+                              L"SPFY_S2M_ERROR_FILE=%ls", err_path);
+    size_t total = base_n + (size_t)wev_len + 1 + (size_t)err_len + 1
                  + (size_t)(pit_len ? pit_len + 1 : 0) + 1;
     WCHAR *env = (WCHAR *)malloc(total * sizeof(WCHAR));
     if (!env) { FreeEnvironmentStringsW(base_env); free(cmd); return -1; }
@@ -226,6 +289,8 @@ static int run_synth_subprocess(const WCHAR *exe, const WCHAR *voice_name,
         }
         memcpy(dst, wev_var, ((size_t)wev_len + 1) * sizeof(WCHAR));
         dst += wev_len + 1;
+        memcpy(dst, err_var, ((size_t)err_len + 1) * sizeof(WCHAR));
+        dst += err_len + 1;
         if (pit_len) {
             memcpy(dst, pit_var, ((size_t)pit_len + 1) * sizeof(WCHAR));
             dst += pit_len + 1;
@@ -250,6 +315,8 @@ static int run_synth_subprocess(const WCHAR *exe, const WCHAR *voice_name,
     GetExitCodeProcess(pi.hProcess, &exit_code);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+    if (exit_code == 3) s2m_model_box(err_path);
+    DeleteFileW(err_path);
     return (int)exit_code;
 }
 
@@ -583,7 +650,7 @@ static HRESULT speak_one_frag_text64(SpfyEngine64 *impl,
     WCHAR exe[MAX_PATH];
     HRESULT hr = E_FAIL;
     if (locate_synth_exe(exe, MAX_PATH)) {
-        int rc = run_synth_subprocess(exe, impl->voice_name,
+        int rc = run_synth_subprocess(exe, impl,
                                       u8, wav_path, evt_path,
                                       selection_st);
         if (rc == 0) {
@@ -647,7 +714,7 @@ static HRESULT speak_run_text64(SpfyEngine64 *impl, const SPVTEXTFRAG *f,
     HRESULT hr = E_FAIL;
     int rc = -1;
     if (words && locate_synth_exe(exe, MAX_PATH)) {
-        rc = run_synth_subprocess(exe, impl->voice_name, m.u8,
+        rc = run_synth_subprocess(exe, impl, m.u8,
                                   wav_path, evt_path, selection_st);
         if (rc == 0) {
             if (psola_st != 0.0f) psola_shift_wav_inplace(wav_path, psola_st);
@@ -679,7 +746,7 @@ tts_Speak(ISpTTSEngine *This, DWORD dwSpeakFlags, REFGUID rguidFormatId,
     if (!pTextFragList || !pOutputSite) return E_POINTER;
     if (!impl->voice_resolved) return SPERR_UNINITIALIZED;
 
-    const ULONG sr = 8000u;
+    const ULONG sr = impl->s2m16 ? 16000u : 8000u;
     uint64_t cum_samples = 0;
     HRESULT hr = S_OK;
     int abort_flag = 0;
@@ -868,16 +935,17 @@ tts_GetOutputFormat(ISpTTSEngine *This,
                     GUID *pDesiredFormatId,
                     WAVEFORMATEX **ppCoMemDesiredWaveFormatEx)
 {
-    (void)This; (void)pTargetFormatId; (void)pTargetWaveFormatEx;
+    (void)pTargetFormatId; (void)pTargetWaveFormatEx;
     if (!pDesiredFormatId || !ppCoMemDesiredWaveFormatEx) return E_POINTER;
+    const DWORD sr = IMPL_FROM_TTS(This)->s2m16 ? 16000u : 8000u;
     WAVEFORMATEX *wfx = (WAVEFORMATEX *)CoTaskMemAlloc(sizeof(WAVEFORMATEX));
     if (!wfx) return E_OUTOFMEMORY;
     wfx->wFormatTag      = WAVE_FORMAT_PCM;
     wfx->nChannels       = 1;
-    wfx->nSamplesPerSec  = 8000;
+    wfx->nSamplesPerSec  = sr;
     wfx->wBitsPerSample  = 16;
     wfx->nBlockAlign     = 2;
-    wfx->nAvgBytesPerSec = 16000;
+    wfx->nAvgBytesPerSec = sr * 2u;
     wfx->cbSize          = 0;
     *pDesiredFormatId        = SPFY_SPDFID_WaveFormatEx;
     *ppCoMemDesiredWaveFormatEx = wfx;
@@ -909,6 +977,25 @@ tok_SetObjectToken(ISpObjectWithToken *This, ISpObjectToken *pToken)
     if (!read_voice_name_w(pToken, impl->voice_name,
                            sizeof impl->voice_name / sizeof(WCHAR)))
         return E_FAIL;
+    sapi_read_voice_lang(pToken, impl->voice_lang,
+                         sizeof impl->voice_lang / sizeof(WCHAR));
+    impl->s2m = impl->s2m16 = 0;
+    {
+        WCHAR vdir[MAX_PATH] = {0}, p[MAX_PATH] = {0}, m[8] = {0};
+        DWORD mn = GetEnvironmentVariableW(L"SPFY_2_MODE", m, 8);
+        if (voice_dir_w(impl->voice_name, impl->voice_lang, vdir, MAX_PATH)) {
+            _snwprintf(p, MAX_PATH - 1, L"%ls\\.s2m-enable", vdir);
+            DWORD a = GetFileAttributesW(p);
+            int on = mn > 0 && mn < 8 && m[0] != L'0';
+            int off = mn > 0 && mn < 8 && m[0] == L'0';
+            impl->s2m = !off && (on || (a != INVALID_FILE_ATTRIBUTES
+                                        && !(a & FILE_ATTRIBUTE_DIRECTORY)));
+            _snwprintf(p, MAX_PATH - 1, L"%ls\\%ls16.vdb", vdir,
+                       impl->voice_name);
+            impl->s2m16 = impl->s2m
+                          && GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+        }
+    }
     impl->voice_resolved = 1;
     return S_OK;
 }

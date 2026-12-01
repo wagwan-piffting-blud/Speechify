@@ -8,7 +8,7 @@ import os
 
 # Set this to the full path of your server executable.
 # IMPORTANT: Use double backslashes (\\) for Windows paths.
-SERVER_EXE_PATH = r".\\Speechify.exe"
+SERVER_EXE_PATH = r".\\Speechify.exe" if os.name == "nt" else "./Speechify"
 
 # Set this to the server's working directory.
 # This is usually the same directory as the .exe file.

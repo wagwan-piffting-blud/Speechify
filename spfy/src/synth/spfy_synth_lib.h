@@ -146,6 +146,16 @@ typedef struct {
 /* Record the loaded voice's VDB path. */
 void spfy4_note_vdb_path(const char *vdb);
 
+/* Record the voice's VIN path: Speechify 2 mode loads the model <name>.s215
+ * and the phrase rules <name>.s2r beside it. */
+void spfy_s2m_note_vin(const char *vin);
+
+/* Why Speechify 2 mode cannot speak `text` with this voice (no model, an
+ * unreadable one, one built for another voice), or NULL: the mode is not
+ * asked for, or the model is fine. spfy_synth_to_sink then falls back to
+ * the 3.0.5 selector; a host that would rather refuse asks here first. */
+const char *spfy_s2m_model_error(const spfy_voice_t *v, const char *text);
+
 int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
                        spfy_wav_writer_t *sink,
                        const spfy_synth_callbacks_t *cb,

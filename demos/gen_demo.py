@@ -8,8 +8,11 @@ Three passes:
      server reads the voice config exactly once, at startup;
   2. the same demos through our reimplementation (spfy_synth.exe), which takes
      vin/vdb/vcf as arguments and so needs no server and can run multithreaded;
-  3. Tom only, in Speechify 4 mode (spfy_synth -4), over a set of common
-     phrases plus one long verbatim bulletin.
+     Speechify 2 mode forced OFF (--no-s2m), so these match the vendor engine;
+  3. every voice with Speechify 2 mode tables (<name>.s2m) and a 16 kHz bank
+     (<name>16.vdb) -- today Tom and Mara -- in Speechify 2 mode at 16 kHz
+     (spfy_synth --s2m --16k), over a set of common phrases plus one long
+     verbatim bulletin.
 
 config/SWIttsConfig.xml is backed up before the first edit and restored on the
 way out, including on Ctrl+C. Server output goes to a FILE, never a pipe: the
@@ -39,8 +42,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin")
 CONFIG = os.path.join(ROOT, "config", "SWIttsConfig.xml")
 CONFIG_BAK = CONFIG + ".gen_demo.bak"
-SERVER_EXE = os.path.join(BIN, "Speechify.exe")
-DUMPWAV_EXE = os.path.join(BIN, "spfy_dumpwav.exe")
+SERVER_EXE = os.path.join(BIN, "Speechify" + (".exe" if os.name == "nt" else ""))
+DUMPWAV_EXE = os.path.join(BIN, "spfy_dumpwav")
 
 # spfy_synth is a build artefact, so it has no fixed home. Resolved from
 # --synth, falling back to PATH; see resolve_synth().
@@ -48,7 +51,7 @@ SYNTH_EXE = None
 DEMOS = os.path.join(ROOT, "demos")
 OUT_ENGINE = os.path.join(DEMOS, "engine")
 OUT_SPFY = os.path.join(DEMOS, "spfy")
-OUT_S4 = os.path.join(DEMOS, "spfy4m")
+OUT_S2M = os.path.join(DEMOS, "spfy2m")
 TEXT_DIR = os.path.join(DEMOS, "text")
 CEM_TXT = os.path.join(TEXT_DIR, "cem.txt")
 MANIFEST = os.path.join(DEMOS, "manifest.json")
@@ -93,6 +96,7 @@ DISPLAY = {
     "aicraig": "Craig",
     "crsmara": "C R S Mara",
     "crstom": "C R S Tom",
+    "crysmara": "Mara",
 }
 
 DEMO_TEXT = {
@@ -118,17 +122,14 @@ DEMO_TEXT = {
     ),
 }
 
-# Speechify 4 mode, Tom only. Text is written verbatim -- the \! escapes are
-# engine control codes, not Python escapes, so these are raw strings.
-S4_PHRASES = [
-    ("radar_threat", r"\![ToBI:H*]This is a radar indicated threat."),
+# Speechify 2 mode at 16 kHz. Text is written verbatim. NOTE: Make edits to the used text here, not in the text/ folder. This demo regenerates the text files from these strings, so edits to the text files will be lost.
+S2M_PHRASES = [
+    ("radar_threat", r"This is a radar indicated threat."),
     ("highs_60s", "Highs in the lower 60s."),
-    ("basement", "Move to a basement or the most interior room on the lowest "
-                 "floor of a building."),
-    ("nws_tornado", "National Weather Service Doppler Radar indicated a severe "
-                    "thunderstorm capable of producing a tornado."),
+    ("basement", "Move to a basement or an interior room on the lowest floor of a sturdy building."),
+    ("nws_tornado", "National Weather Service Doppler Radar indicated a severe thunderstorm capable of producing a tornado 10 miles west of Lady Lake."),
 ]
-S4_FILE_PHRASES = [("cem_bulletin", CEM_TXT)]
+S2M_FILE_PHRASES = [("cem_bulletin", CEM_TXT)]
 
 
 def die(msg):
@@ -232,8 +233,11 @@ def stop_server(proc=None):
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
-    subprocess.run(["taskkill", "/F", "/IM", "Speechify.exe"],
-                   capture_output=True)
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/IM", "Speechify.exe"],
+                       capture_output=True)
+    else:
+        subprocess.run(["pkill", "-KILL", "-f", r"Speechify\.exe"], capture_output=True)
     t0 = time.time()
     while port_open(SERVER_PORT) and time.time() - t0 < 10.0:
         time.sleep(0.1)
@@ -277,11 +281,9 @@ def run_dumpwav(text_path, out_wav, fmt):
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
-def run_synth(voice, text_path, out_wav, s4):
-    cmd = [SYNTH_EXE]
-    if s4:
-        cmd.append("-4")
-    cmd += [voice["vin"], voice["vdb"], voice["vcf"], "-f", text_path, out_wav]
+def run_synth(voice, text_path, out_wav, flags=(), vdb=None):
+    cmd = [SYNTH_EXE, *flags, voice["vin"], vdb or voice["vdb"], voice["vcf"],
+           "-f", text_path, out_wav]
     p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
                        errors="replace")
     return p.returncode, (p.stdout or "") + (p.stderr or "")
@@ -372,12 +374,13 @@ def pass_spfy(voices, results, workers):
     jobs = []
     for v in voices:
         tp = os.path.join(TEXT_DIR, "demo_%s.txt" % v["name"])
-        if not os.path.isfile(tp):
-            write_text(tp, demo_text_for(v))
+        write_text(tp, demo_text_for(v))
         jobs.append((v, tp, os.path.join(OUT_SPFY, v["name"] + ".wav")))
 
     with futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        fut = {ex.submit(run_synth, v, tp, out, False): (v, tp, out)
+        # --no-s2m: a voice folder's .s2m-enable would otherwise switch the
+        # overrides on; the plain demos are the stock engine, as the vendor renders it.
+        fut = {ex.submit(run_synth, v, tp, out, ("--no-s2m",)): (v, tp, out)
                for v, tp, out in jobs}
         done = 0
         for f in futures.as_completed(fut):
@@ -391,43 +394,58 @@ def pass_spfy(voices, results, workers):
                 "  %.2fs audio" % info["seconds"] if info else ""))
 
 
-def pass_s4(voices, results, workers, baseline):
-    tom = next((v for v in voices if v["name"] == "tom"), None)
-    if tom is None:
-        print("\n=== pass 3: skipped, tom not available ===")
+def s2m_voices(voices):
+    """Voices that carry Speechify 2 mode tables and a 16 kHz bank."""
+    out = []
+    for v in voices:
+        vdb16 = os.path.join(v["dir"], v["name"] + "16.vdb")
+        if os.path.isfile(os.path.join(v["dir"], v["name"] + ".s2m")) and os.path.isfile(vdb16):
+            out.append(dict(v, vdb16=vdb16))
+    return out
+
+
+def pass_s2m(voices, results, workers, baseline):
+    s2m = s2m_voices(voices)
+    if not s2m:
+        print("\n=== pass 3: skipped, no voice has .s2m tables and a 16 kHz bank ===")
         return
-    print("\n=== pass 3: Tom in Speechify 4 mode (spfy_synth -4) ===")
+    print("\n=== pass 3: Speechify 2 mode at 16 kHz (spfy_synth --s2m --16k): %s ==="
+          % ", ".join(v["display"] for v in s2m))
 
     jobs = []
-    for slug, text in S4_PHRASES:
-        tp = os.path.join(TEXT_DIR, "s4_%s.txt" % slug)
+    for slug, text in S2M_PHRASES:
+        tp = os.path.join(TEXT_DIR, "s2m_%s.txt" % slug)
         write_text(tp, text + "\n")
         jobs.append((slug, tp))
-    for slug, src in S4_FILE_PHRASES:
+    for slug, src in S2M_FILE_PHRASES:
         if not os.path.isfile(src):
             print("  skipping %s: %s not found" % (slug, src))
             continue
         jobs.append((slug, src))
 
-    work = [(slug, tp, os.path.join(OUT_S4, slug + ".wav"), True)
-            for slug, tp in jobs]
-    if baseline:
-        work += [(slug, tp, os.path.join(OUT_S4, slug + "_no_s4.wav"), False)
-                 for slug, tp in jobs]
+    work = []
+    for v in s2m:
+        vdir = os.path.join(OUT_S2M, v["name"])
+        os.makedirs(vdir, exist_ok=True)
+        work += [(v, slug, tp, os.path.join(vdir, slug + ".wav"), True) for slug, tp in jobs]
+        if baseline:
+            work += [(v, slug, tp, os.path.join(vdir, slug + "_no_s2m.wav"), False)
+                     for slug, tp in jobs]
 
     with futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        fut = {ex.submit(run_synth, tom, tp, out, s4): (slug, tp, out, s4)
-               for slug, tp, out, s4 in work}
+        fut = {ex.submit(run_synth, v, tp, out, ("--s2m" if on else "--no-s2m", "--16k"),
+                         v["vdb16"]): (v, slug, tp, out, on)
+               for v, slug, tp, out, on in work}
         done = 0
         for f in futures.as_completed(fut):
-            slug, tp, out, s4 = fut[f]
+            v, slug, tp, out, on = fut[f]
             rc, log = f.result()
-            key = slug if s4 else slug + " (baseline)"
-            ok = record(results, "spfy4m" if s4 else "spfy4m_baseline", key,
-                        tom, tp, out, rc, log)
+            key = "%s/%s" % (v["name"], slug) + ("" if on else " (baseline)")
+            ok = record(results, "spfy2m" if on else "spfy2m_baseline", key,
+                        v, tp, out, rc, log)
             done += 1
             info = wav_info(out) if ok else None
-            print("  [%d/%d] %-16s %s%s" % (
+            print("  [%d/%d] %-26s %s%s" % (
                 done, len(work), key, "ok" if ok else "FAILED rc=%s" % rc,
                 "  %.2fs audio" % info["seconds"] if info else ""))
 
@@ -441,7 +459,7 @@ def main():
                     help="path to the spfy_synth executable; a build artefact, "
                          "so it is looked for on PATH and in the usual build "
                          "directories when this is omitted. Required unless "
-                         "both --skip-spfy and --skip-s4 are given.")
+                         "both --skip-spfy and --skip-s2m are given.")
     ap.add_argument("--format", type=int, default=8, choices=(8, 16),
                     help="voice sample rate in kHz (default 8)")
     ap.add_argument("--only", action="append", default=[], metavar="VOICE",
@@ -454,9 +472,10 @@ def main():
     ap.add_argument("--skip-engine", action="store_true",
                     help="skip pass 1 -- no server, no config edits")
     ap.add_argument("--skip-spfy", action="store_true", help="skip pass 2")
-    ap.add_argument("--skip-s4", action="store_true", help="skip pass 3")
-    ap.add_argument("--s4-baseline", action="store_true",
-                    help="also render the S4 phrases with the mode OFF, for A/B")
+    ap.add_argument("--skip-s2m", action="store_true", help="skip pass 3")
+    ap.add_argument("--s2m-baseline", action="store_true",
+                    help="also render the pass-3 phrases with Speechify 2 mode OFF "
+                         "(still 16 kHz), for A/B")
     ap.add_argument("--workers", type=int, default=min(24, (os.cpu_count() or 4)),
                     help="parallel spfy_synth processes (default %(default)s)")
     ap.add_argument("--list", action="store_true",
@@ -466,10 +485,10 @@ def main():
     global SYNTH_EXE
     SYNTH_EXE = resolve_synth(args.synth)
     if (SYNTH_EXE is None and not args.list
-            and not (args.skip_spfy and args.skip_s4)):
+            and not (args.skip_spfy and args.skip_s2m)):
         sys.exit("spfy_synth not found. Pass --synth <path>, put it on PATH, "
                  "or skip the passes that need it with "
-                 "--skip-spfy --skip-s4.")
+                 "--skip-spfy --skip-s2m.")
 
     voices = find_voices(args.format)
     if args.only:
@@ -492,12 +511,12 @@ def main():
                 "   [cloned voice, demo only]" if v["synthetic"] else ""))
         return 0
 
-    for d in (OUT_ENGINE, OUT_SPFY, OUT_S4, TEXT_DIR, LOG_DIR):
+    for d in (OUT_ENGINE, OUT_SPFY, OUT_S2M, TEXT_DIR, LOG_DIR):
         os.makedirs(d, exist_ok=True)
 
     for exe, need in ((SERVER_EXE, not args.skip_engine),
                       (DUMPWAV_EXE, not args.skip_engine),
-                      (SYNTH_EXE, not (args.skip_spfy and args.skip_s4))):
+                      (SYNTH_EXE, not (args.skip_spfy and args.skip_s2m))):
         if need and not (exe and os.path.isfile(exe)):
             die("missing " + (exe or "spfy_synth (pass --synth)"))
 
@@ -509,8 +528,8 @@ def main():
             pass_engine(voices, args.format, results)
         if not args.skip_spfy:
             pass_spfy(voices, results, args.workers)
-        if not args.skip_s4:
-            pass_s4(voices, results, args.workers, args.s4_baseline)
+        if not args.skip_s2m:
+            pass_s2m(voices, results, args.workers, args.s2m_baseline)
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)
     finally:

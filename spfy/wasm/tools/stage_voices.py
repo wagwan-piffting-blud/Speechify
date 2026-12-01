@@ -107,6 +107,13 @@ def discover(root, large_bytes):
             if over.get("skip"):
                 print(f"  - {lang_dir.name}/{vid}: skipped by voice.json")
                 continue
+            # `{"web": false}` keeps a voice off the site only. `skip` also
+            # stops pack_voices.py publishing it, which is a different
+            # decision: Pages allows 1 GB for the whole site.
+            if over.get("web") is False:
+                print(f"  - {lang_dir.name}/{vid}: not on the web demo "
+                      f"(voice.json \"web\": false)")
+                continue
             p = vcf_params(vcf)
             total = sum(f.stat().st_size for f in (vin, vdb, vcf))
             found.append({

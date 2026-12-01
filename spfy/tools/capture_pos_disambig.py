@@ -25,7 +25,7 @@ from typing import Dict, Tuple
 
 REPO = Path(__file__).resolve().parents[2]
 CORPUS = REPO / "spfy" / "test" / "oracle" / "corpus.jsonl"
-DUMP_EXE = Path(r"C:\tmp\spfy_build32\src\cli\spfy_fe_host_dump.exe")
+DUMP_EXE = Path(r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_fe_host_dump.exe")
 VCF = REPO.parent / "Speechify" / "en-US" / "tom" / "tom.vcf"
 
 TAGGED_RE = re.compile(

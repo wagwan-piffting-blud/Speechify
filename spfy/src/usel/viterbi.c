@@ -130,6 +130,36 @@ int spfy_viterbi_run(const spfy_viterbi_slot_t *slots,
 }
 
 
+/* FUN_08e8b620's "no path yet" cost: local_34 = 0x7db48e52 (3e37f). */
+static float engine_big_cost(void)
+{
+    uint32_t bits = 0x7db48e52u;
+    float    f;
+    memcpy(&f, &bits, sizeof f);
+    return f;
+}
+
+/* FUN_08e8b580: the shell sort the DP runs over a slot's node array, keyed
+ * on the float forward cost (+0x20), right after the slot is filled (slot 0:
+ * before the DP, keyed on its target cost). Gaps n/2, n/4, ..., 1. It swaps
+ * when a[j] >= a[j+gap] -- EQUAL keys swap too, with no tie-break -- so the
+ * order among tied costs is this algorithm's, not the half-phone sort's (a
+ * two-way tie comes out reversed). The predecessor scan, its early exit and
+ * the final pick all walk this order. */
+static void engine_fwd_sort(uint32_t *ord, uint32_t n, const float *key)
+{
+    for (int32_t gap = (int32_t)n / 2; gap > 0; gap /= 2) {
+        for (int32_t i = 0; i + gap < (int32_t)n; ++i) {
+            for (int32_t j = i; j >= 0; j -= gap) {
+                uint32_t a = ord[j], b = ord[j + gap];
+                if (key[a] < key[b]) break;
+                ord[j]       = b;
+                ord[j + gap] = a;
+            }
+        }
+    }
+}
+
 int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
                          uint32_t                       n_slots,
                          spfy_viterbi_dag_join_fn       join,
@@ -140,6 +170,12 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
                          float                         *out_total_cost,
                          int                            path_f0_flag)
 {
+    /* SPFY_DP_ARRAY_ORDER=1: walk cands in slot-array order, no per-slot
+     * sort (pre-2026-11-21). SPFY_DP_LONG_FWD=1: long-double forward costs
+     * instead of the engine's float +0x20 / float best. A/B only. */
+    const int eng_order = (spfy_env("SPFY_DP_ARRAY_ORDER") == NULL);
+    const int eng_float = (spfy_env("SPFY_DP_LONG_FWD") == NULL);
+    const float big = engine_big_cost();
     if (!slots || n_slots == 0) return SPFY_E_INVAL;
     if (!out_total_cost && !(out_path_slot && out_path_uid && out_path_len))
         return SPFY_E_INVAL;
@@ -161,16 +197,21 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
     /* Engine-faithful run-length state propagated through the DP. */
     int32_t     *fwd_c7c   = calloc(total_cands ? total_cands : 1, sizeof *fwd_c7c);
     int32_t     *fwd_c80   = calloc(total_cands ? total_cands : 1, sizeof *fwd_c80);
+    /* Engine +0x20 (float forward cost) and the per-slot walk order share
+     * one block (free(fwdf) releases both). */
+    float       *fwdf      = calloc(2 * (total_cands ? total_cands : 1), sizeof *fwdf);
+    uint32_t    *ord       = fwdf ? (uint32_t *)(fwdf + (total_cands ? total_cands : 1)) : NULL;
     if (!offsets || !fwd || !predslot || !predcidx || !valid
-        || !fwd_c7c || !fwd_c80) {
+        || !fwd_c7c || !fwd_c80 || !fwdf) {
         free(offsets); free(fwd); free(predslot); free(predcidx); free(valid);
-        free(fwd_c7c); free(fwd_c80);
+        free(fwd_c7c); free(fwd_c80); free(fwdf);
         return SPFY_E_NOMEM;
     }
     {
         size_t off = 0;
         for (uint32_t s = 0; s < n_slots; ++s) {
             offsets[s] = off;
+            for (uint32_t c = 0; c < slots[s].n_cands; ++c) ord[off + c] = c;
             off       += slots[s].n_cands;
         }
     }
@@ -179,6 +220,7 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
         const spfy_viterbi_dag_slot_t *sc = &slots[s];
         uint32_t nc = sc->n_cands;
         if (nc == 0) continue;
+        for (uint32_t c = 0; c < nc; ++c) fwdf[offsets[s] + c] = big;
 
         /* Determine if this slot is a "source": no valid (non-empty)
          * predecessor. */
@@ -194,6 +236,7 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
         if (!has_live_pred) {
             for (uint32_t c = 0; c < nc; ++c) {
                 float t = sc->target_cost[c];
+                fwdf[offsets[s] + c] = t;
                 if (t < FORBIDDEN_THRESH) continue;
                 fwd[offsets[s] + c]      = (long double)t;
                 predslot[offsets[s] + c] = s;
@@ -205,6 +248,7 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
                  * branch fires only DURING DP transitions, not at source
                  * slot init. */
             }
+            if (eng_order) engine_fwd_sort(ord + offsets[s], nc, fwdf + offsets[s]);
             continue;
         }
 
@@ -216,6 +260,7 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
             }
             uint32_t    cuid    = sc->cands[c];
             long double best    = 0.0L;
+            float       best_f  = big;
             uint32_t    bestp_s = 0;
             uint32_t    bestp_c = 0;
             int         have    = 0;
@@ -226,8 +271,12 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
                 const spfy_viterbi_dag_slot_t *sp = &slots[p];
                 if (sp->n_cands == 0) continue;
                 size_t off_p = offsets[p];
-                for (uint32_t cp = 0; cp < sp->n_cands; ++cp) {
+                for (uint32_t k = 0; k < sp->n_cands; ++k) {
+                    uint32_t cp = eng_order ? ord[off_p + k] : k;
                     if (!valid[off_p + cp]) continue;
+                    /* Engine early exit: `if (best < pred.fwd) break;`, on
+                     * the fwd-sorted order. Result-neutral for joins >= 0. */
+                    if (eng_order && eng_float && fwdf[off_p + cp] > best_f) break;
                     /* prev side passes join_key (cand+0x10 in engine) if
                      * available, else uid as a halfphone-leaf fallback. */
                     uint32_t pkey = sp->join_keys ? sp->join_keys[cp]
@@ -240,6 +289,20 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
                                pc7c, pc80, cc6c, join_user)
                         : 0.0f;
                     if (j < FORBIDDEN_THRESH) continue;
+                    if (eng_float) {
+                        /* x87: float pred.fwd + float join summed in 80-bit,
+                         * FCOM'd against the float best; FST rounds the
+                         * winner back to float. */
+                        long double cand = (long double)fwdf[off_p + cp]
+                                         + (long double)j;
+                        if (cand < (long double)best_f) {
+                            best_f  = (float)cand;
+                            bestp_s = p;
+                            bestp_c = cp;
+                            have    = 1;
+                        }
+                        continue;
+                    }
                     long double cand = fwd[off_p + cp] + (long double)j;
                     if (!have || cand < best) {
                         best    = cand;
@@ -253,7 +316,14 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
                 valid[offsets[s] + c] = 0;
                 continue;
             }
-            fwd[offsets[s] + c]      = best + (long double)t;
+            if (eng_float) {
+                /* FLD +0x2c; FADD +0x20; FSTP +0x20. */
+                fwdf[offsets[s] + c] = (float)((long double)t + (long double)best_f);
+            } else {
+                fwdf[offsets[s] + c] = (float)(best + (long double)t);
+            }
+            fwd[offsets[s] + c]      = eng_float ? (long double)fwdf[offsets[s] + c]
+                                                 : best + (long double)t;
             predslot[offsets[s] + c] = bestp_s;
             predcidx[offsets[s] + c] = bestp_c;
             valid[offsets[s] + c]    = 1;
@@ -337,6 +407,7 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
                         bestp_s, bestp_c, (double)fwd[offsets[s] + c]);
             }
         }
+        if (eng_order) engine_fwd_sort(ord + offsets[s], nc, fwdf + offsets[s]);
     }
 
     /* Engine's DP picks argmin at the LAST non-empty slot reached. The
@@ -355,7 +426,7 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
     }
     if (last < 0) {
         free(offsets); free(fwd); free(predslot); free(predcidx); free(valid);
-        free(fwd_c7c); free(fwd_c80);
+        free(fwd_c7c); free(fwd_c80); free(fwdf);
         return SPFY_E_OOB;
     }
 
@@ -363,9 +434,21 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
     uint32_t    end_idx  = 0;
     int         end_have = 0;
     {
-        size_t off_l = offsets[last];
-        for (uint32_t c = 0; c < slots[last].n_cands; ++c) {
+        /* Engine: FLD 3e37; first node (in sorted order) with fwd < best. */
+        size_t off_l   = offsets[last];
+        float  end_f   = big;
+        for (uint32_t k = 0; k < slots[last].n_cands; ++k) {
+            uint32_t c = eng_order ? ord[off_l + k] : k;
             if (!valid[off_l + c]) continue;
+            if (eng_float) {
+                if (fwdf[off_l + c] < end_f) {
+                    end_f    = fwdf[off_l + c];
+                    end_best = (long double)end_f;
+                    end_idx  = c;
+                    end_have = 1;
+                }
+                continue;
+            }
             long double v = fwd[off_l + c];
             if (!end_have || v < end_best) {
                 end_best = v;
@@ -376,7 +459,7 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
     }
     if (!end_have) {
         free(offsets); free(fwd); free(predslot); free(predcidx); free(valid);
-        free(fwd_c7c); free(fwd_c80);
+        free(fwd_c7c); free(fwd_c80); free(fwdf);
         return SPFY_E_OOB;
     }
 
@@ -390,7 +473,7 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
         if (!tmp_s || !tmp_u) {
             free(tmp_s); free(tmp_u);
             free(offsets); free(fwd); free(predslot); free(predcidx); free(valid);
-            free(fwd_c7c); free(fwd_c80);
+            free(fwd_c7c); free(fwd_c80); free(fwdf);
             return SPFY_E_NOMEM;
         }
         uint32_t hops = 0;
@@ -415,6 +498,6 @@ int spfy_viterbi_run_dag(const spfy_viterbi_dag_slot_t *slots,
     if (out_total_cost) *out_total_cost = (float)end_best;
 
     free(offsets); free(fwd); free(predslot); free(predcidx); free(valid);
-    free(fwd_c7c); free(fwd_c80);
+    free(fwd_c7c); free(fwd_c80); free(fwdf);
     return SPFY_OK;
 }

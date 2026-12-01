@@ -60,6 +60,11 @@ typedef struct {
  * p/2 ms wherever it emitted a concrete p. So `?d` == p50. */
 #define FE_PAU_DEFAULT_P 50
 
+/* ...but an IN-PHRASE `pau(p?d)` (the FE's digit-group pause, "555 pau(p?d)
+ * 1212") is p25: the vendor's USel utterance dump (diag tag 6204) has that
+ * pau segment ending 25 ms after the previous one, the leading pad's value. */
+#define FE_PAU_INLINE_DEFAULT_P 25
+
 /* ⚠ ...except it is NOT exactly 25.0, and it is NOT a constant.
  *
  * Read off the engine's wsola_in unit+0x10 (wsola_buffer_hook.js,

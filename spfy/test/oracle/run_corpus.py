@@ -28,7 +28,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CORPUS = Path(__file__).resolve().with_name("corpus.jsonl")
 DEFAULT_OUT    = Path(__file__).resolve().with_name("wavs")
-DEFAULT_DUMPWAV = PROJECT_ROOT / "bin" / "spfy_dumpwav.exe"
+DEFAULT_DUMPWAV = PROJECT_ROOT / "bin" / "spfy_dumpwav"
 
 
 def parse_args() -> argparse.Namespace:

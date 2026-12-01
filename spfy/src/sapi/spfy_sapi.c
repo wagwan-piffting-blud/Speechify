@@ -6,6 +6,7 @@
 #include "sapiddk_min.h"
 #include "sapi_phone_table.h"
 #include "sapi_frag_merge.h"
+#include "sapi_voice_lang.h"
 #include "spfy_synth_lib.h"
 #include "embedded_assets.h"
 #include "env.h"
@@ -42,7 +43,58 @@ typedef struct {
     ISpObjectToken    *pToken;
     spfy_voice_t       voice;
     int                voice_loaded;
+    /* Speechify 2 mode for this voice: requested by a .s2m-enable file in its
+     * folder or SPFY_2_MODE=1 (SPFY_2_MODE=0 wins); the model beside the
+     * voice never switches it on by itself. Then <name>16.vdb is preferred. */
+    int                s2m;
+    char               vin[MAX_PATH];
+    char               vdb[MAX_PATH];
 } SpfyEngineImpl;
+
+/* s2m for one synth call, scoped like `\s4m`: SPFY_2_MODE defaults on and the
+ * voice's paths are noted for model and pitch-mark discovery; the variable
+ * goes back afterwards so another voice in the process never sees it. */
+static int sapi_s2m_enter(SpfyEngineImpl *impl)
+{
+    /* Noted for every voice: a `\!s2m` tag in the text needs the model even
+     * when the voice itself is not in the mode. */
+    spfy_s2m_note_vin(impl->vin);
+    spfy4_note_vdb_path(impl->vdb);
+    if (!impl->s2m) return 0;
+    if (GetEnvironmentVariableA("SPFY_2_MODE", NULL, 0) != 0) return 0;
+    SetEnvironmentVariableA("SPFY_2_MODE", "1");
+    spfy_env_reset();
+    return 1;
+}
+
+static void sapi_s2m_leave(int set)
+{
+    if (!set) return;
+    SetEnvironmentVariableA("SPFY_2_MODE", NULL);
+    spfy_env_reset();
+}
+
+/* Speechify 2 mode asked for and the voice's model unusable: nothing is
+ * spoken, and a message box says why, once per reason in this process
+ * (SPFY_SAPI_NO_MSGBOX=1: no box, for unattended hosts). Call between
+ * sapi_s2m_enter and sapi_s2m_leave. */
+static int sapi_s2m_model_refuse(SpfyEngineImpl *impl, const char *u8)
+{
+    static char shown[768];
+    const char *e = spfy_s2m_model_error(&impl->voice, u8);
+    if (!e) return 0;
+    if (strcmp(shown, e) != 0 && GetEnvironmentVariableA("SPFY_SAPI_NO_MSGBOX", NULL, 0) == 0) {
+        char msg[1024];
+        _snprintf(shown, sizeof shown - 1, "%s", e);
+        _snprintf(msg, sizeof msg - 1,
+                  "Speechify 2 mode cannot speak with this voice:\n\n%s.\n\n"
+                  "Nothing is spoken until the model is there, or the mode is off.", e);
+        msg[sizeof msg - 1] = 0;
+        MessageBoxA(NULL, msg, "spfy: Speechify 2 mode",
+                    MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+    }
+    return 1;
+}
 
 #define IMPL_FROM_TTS(p)   ((SpfyEngineImpl *)(((char *)(p)) - offsetof(SpfyEngineImpl, tts_iface)))
 #define IMPL_FROM_TOKEN(p) ((SpfyEngineImpl *)(((char *)(p)) - offsetof(SpfyEngineImpl, token_iface)))
@@ -455,7 +507,10 @@ static int speak_one_frag_text(SpfyEngineImpl *impl,
                                     impl->voice.vdb.sample_rate);
     if (rc == SPFY_OK) {
         spfy_synth_stats_t stats = {0};
-        rc = spfy_synth_to_sink(&impl->voice, u8, &sink, &cb, &stats);
+        int s2m_set = sapi_s2m_enter(impl);
+        if (sapi_s2m_model_refuse(impl, u8)) rc = SPFY_E_IO;
+        else rc = spfy_synth_to_sink(&impl->voice, u8, &sink, &cb, &stats);
+        sapi_s2m_leave(s2m_set);
     }
     spfy_wav_close(&sink);
     /* If this frag was synthesised with any DSP pass active, drain the
@@ -501,7 +556,10 @@ static int speak_run_text(SpfyEngineImpl *impl, const SPVTEXTFRAG *f, int n,
                                     impl->voice.vdb.sample_rate);
     if (rc == SPFY_OK) {
         spfy_synth_stats_t stats = {0};
-        rc = spfy_synth_to_sink(&impl->voice, m.u8, &sink, &cb, &stats);
+        int s2m_set = sapi_s2m_enter(impl);
+        if (sapi_s2m_model_refuse(impl, m.u8)) rc = SPFY_E_IO;
+        else rc = spfy_synth_to_sink(&impl->voice, m.u8, &sink, &cb, &stats);
+        sapi_s2m_leave(s2m_set);
     }
     spfy_wav_close(&sink);
     if (SAPI_NEED_BUFFER(sink_ctx) && sink_ctx->psola_n > 0) {
@@ -759,17 +817,20 @@ tts_GetOutputFormat(ISpTTSEngine *This,
                     GUID *pDesiredFormatId,
                     WAVEFORMATEX **ppCoMemDesiredWaveFormatEx)
 {
-    (void)This; (void)pTargetFormatId; (void)pTargetWaveFormatEx;
+    (void)pTargetFormatId; (void)pTargetWaveFormatEx;
     if (!pDesiredFormatId || !ppCoMemDesiredWaveFormatEx)
         return E_POINTER;
+    const SpfyEngineImpl *impl = IMPL_FROM_TTS(This);
+    DWORD sr = (impl->voice_loaded && impl->s2m
+                && impl->voice.vdb.sample_rate == 16000u) ? 16000u : 8000u;
     WAVEFORMATEX *wfx = (WAVEFORMATEX *)CoTaskMemAlloc(sizeof(WAVEFORMATEX));
     if (!wfx) return E_OUTOFMEMORY;
     wfx->wFormatTag      = WAVE_FORMAT_PCM;
     wfx->nChannels       = 1;
-    wfx->nSamplesPerSec  = 8000;
+    wfx->nSamplesPerSec  = sr;
     wfx->wBitsPerSample  = 16;
     wfx->nBlockAlign     = 2;
-    wfx->nAvgBytesPerSec = 16000;
+    wfx->nAvgBytesPerSec = sr * 2u;
     wfx->cbSize          = 0;
     *pDesiredFormatId        = SPFY_SPDFID_WaveFormatEx;
     *ppCoMemDesiredWaveFormatEx = wfx;
@@ -901,12 +962,36 @@ static HRESULT load_voice_from_token(SpfyEngineImpl *impl,
     char voice_name[64];
     if (!read_voice_name(pToken, voice_name, sizeof voice_name))
         return E_FAIL;
+    WCHAR lang_w[16];
+    char lang[16] = {0};
+    sapi_read_voice_lang(pToken, lang_w, sizeof lang_w / sizeof lang_w[0]);
+    WideCharToMultiByte(CP_UTF8, 0, lang_w, -1, lang, (int)sizeof lang, NULL, NULL);
 
     char vin[MAX_PATH], vdb[MAX_PATH], vcf[MAX_PATH];
     char vocab[MAX_PATH], tab_a[MAX_PATH], tab_b[MAX_PATH];
-    _snprintf(vin,   MAX_PATH - 1, "%s\\en-US\\%s\\%s.vin",  root, voice_name, voice_name);
-    _snprintf(vdb,   MAX_PATH - 1, "%s\\en-US\\%s\\%s8.vdb", root, voice_name, voice_name);
-    _snprintf(vcf,   MAX_PATH - 1, "%s\\en-US\\%s\\%s.vcf",  root, voice_name, voice_name);
+    /* SPFY_SAPI_VOICE_ROOT replaces <root>\<lang>, so a test harness can load
+     * a voice folder copy without registering anything. */
+    char vroot[MAX_PATH] = {0};
+    DWORD vr = GetEnvironmentVariableA("SPFY_SAPI_VOICE_ROOT", vroot, MAX_PATH);
+    if (vr == 0 || vr >= MAX_PATH)
+        _snprintf(vroot, MAX_PATH - 1, "%s\\%s", root, lang);
+    _snprintf(vin,   MAX_PATH - 1, "%s\\%s\\%s.vin",  vroot, voice_name, voice_name);
+    _snprintf(vdb,   MAX_PATH - 1, "%s\\%s\\%s8.vdb", vroot, voice_name, voice_name);
+    _snprintf(vcf,   MAX_PATH - 1, "%s\\%s\\%s.vcf",  vroot, voice_name, voice_name);
+    {
+        char tab[MAX_PATH] = {0}, v16[MAX_PATH] = {0}, m[8] = {0};
+        DWORD mn = GetEnvironmentVariableA("SPFY_2_MODE", m, sizeof m);
+        _snprintf(tab, MAX_PATH - 1, "%s\\%s\\.s2m-enable", vroot, voice_name);
+        DWORD ta = GetFileAttributesA(tab);
+        int on = mn > 0 && mn < sizeof m && m[0] != '0';
+        int off = mn > 0 && mn < sizeof m && m[0] == '0';
+        impl->s2m = !off && (on || (ta != INVALID_FILE_ATTRIBUTES
+                                    && !(ta & FILE_ATTRIBUTE_DIRECTORY)));
+        _snprintf(v16, MAX_PATH - 1, "%s\\%s\\%s16.vdb", vroot, voice_name,
+                  voice_name);
+        if (impl->s2m && GetFileAttributesA(v16) != INVALID_FILE_ATTRIBUTES)
+            memcpy(vdb, v16, sizeof vdb);
+    }
 
     /* FE assets come from the blob linked into this DLL, extracted once per
      * DLL build to %TEMP%. */
@@ -943,6 +1028,8 @@ static HRESULT load_voice_from_token(SpfyEngineImpl *impl,
     /* So a `\s4m` tag in spoken text can derive this voice's pitch-mark
      * stem. */
     spfy4_note_vdb_path(vdb);
+    memcpy(impl->vin, vin, sizeof impl->vin);
+    memcpy(impl->vdb, vdb, sizeof impl->vdb);
     return S_OK;
 }
 
@@ -1121,59 +1208,100 @@ static HRESULT register_clsid(void)
     return S_OK;
 }
 
-/* Create a SAPI voice token for one voice in BOTH the 32-bit (current) and
- * 64-bit registry views. */
-static HRESULT register_voice_token(HKEY base, const WCHAR *voice_name)
+/* SAPI's Gender attribute from the voice's own VCF, or NULL when the VCF
+ * names neither (the attribute is then left out rather than guessed). */
+static const WCHAR *vcf_gender(const WCHAR *vcf_path)
 {
-    WCHAR base_path[256], attr_path[256];
+    char p[MAX_PATH * 3];
+    spfy_vcf_t vcf;
+    const WCHAR *g = NULL;
+    if (WideCharToMultiByte(CP_UTF8, 0, vcf_path, -1, p, (int)sizeof p,
+                            NULL, NULL) <= 0)
+        return NULL;
+    if (spfy_vcf_load(p, &vcf) != 0) return NULL;
+    const char *s = spfy_vcf_str(&vcf, "gender");
+    if (s && _stricmp(s, "female") == 0) g = L"Female";
+    else if (s && _stricmp(s, "male") == 0) g = L"Male";
+    spfy_vcf_free(&vcf);
+    return g;
+}
+
+/* Create a SAPI voice token for one voice in BOTH the 32-bit (current) and
+ * 64-bit registry views. VoiceLang is the voice's language folder, which the
+ * engine needs to find the files again; Language is its LCID in hex, the form
+ * SAPI attribute queries compare against. */
+static HRESULT register_voice_token(HKEY base, const WCHAR *voice_name,
+                                    const WCHAR *lang, const WCHAR *gender)
+{
+    WCHAR base_path[256], attr_path[256], display[128], lcid[16] = {0};
+    static const WCHAR clsid[] = L"{9C3A7D1E-4F5A-4B6C-8EA2-5C71D08F1234}";
+    LCID id = LocaleNameToLCID(lang, 0);
+    if (id) _snwprintf(lcid, 15, L"%X", (unsigned)id);
     _snwprintf(base_path, 256,
         L"SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\Speechify_%ls",
         voice_name);
     _snwprintf(attr_path, 256, L"%ls\\Attributes", base_path);
-    WCHAR clsid[64] = L"{9C3A7D1E-4F5A-4B6C-8EA2-5C71D08F1234}";
-    WCHAR display[128];
     _snwprintf(display, 128, L"Speechify - %ls", voice_name);
 
-    if (!write_reg_str(base, base_path, NULL, display)) return E_FAIL;
-    write_reg_str(base, base_path, L"CLSID", clsid);
-    write_reg_str(base, base_path, L"VoiceName", voice_name);
-    write_reg_str(base, attr_path, L"Name",     display);
-    write_reg_str(base, attr_path, L"Vendor",   L"Speechify");
-    write_reg_str(base, attr_path, L"Language", L"409");
-    write_reg_str(base, attr_path, L"Gender",   L"Male");
-    write_reg_str(base, attr_path, L"Age",      L"Adult");
-
-    /* 64-bit view - only meaningful for HKEY_LOCAL_MACHINE writes (HKCU has
-     * no separate 32/64 split). */
-    if (base == HKEY_LOCAL_MACHINE) {
-        write_reg_str_64(base, base_path, NULL,      display);
-        write_reg_str_64(base, base_path, L"CLSID",  clsid);
-        write_reg_str_64(base, base_path, L"VoiceName", voice_name);
-        write_reg_str_64(base, attr_path, L"Name",     display);
-        write_reg_str_64(base, attr_path, L"Vendor",   L"Speechify");
-        write_reg_str_64(base, attr_path, L"Language", L"409");
-        write_reg_str_64(base, attr_path, L"Gender",   L"Male");
-        write_reg_str_64(base, attr_path, L"Age",      L"Adult");
+    /* The 64-bit view only exists for HKEY_LOCAL_MACHINE; HKCU has no
+     * separate 32/64 split. */
+    int views = base == HKEY_LOCAL_MACHINE ? 2 : 1;
+    for (int v = 0; v < views; ++v) {
+        int (*put)(HKEY, const WCHAR *, const WCHAR *, const WCHAR *) =
+            v ? write_reg_str_64 : write_reg_str;
+        if (!put(base, base_path, NULL, display)) {
+            if (v == 0) return E_FAIL;
+            continue;
+        }
+        put(base, base_path, L"CLSID",     clsid);
+        put(base, base_path, L"VoiceName", voice_name);
+        put(base, base_path, L"VoiceLang", lang);
+        put(base, attr_path, L"Name",      display);
+        put(base, attr_path, L"Vendor",    L"Speechify");
+        if (lcid[0]) put(base, attr_path, L"Language", lcid);
+        if (gender)  put(base, attr_path, L"Gender",   gender);
+        put(base, attr_path, L"Age",       L"Adult");
     }
     return S_OK;
 }
 
-/* Auto-scan %USERPROFILE%\Documents\Speechify\en-US\* - for each subdir
- * that contains <name>.vin + <name>8.vdb + <name>.vcf, register a SAPI
- * voice token. */
+/* Every subdir of <docs>\Speechify\<lang> holding <name>.vin + <name>8.vdb +
+ * <name>.vcf gets a token. */
+static void register_lang_dir(HKEY base, const WCHAR *docs, const WCHAR *lang)
+{
+    WCHAR pat[MAX_PATH] = {0};
+    _snwprintf(pat, MAX_PATH - 1, L"%ls\\Speechify\\%ls\\*", docs, lang);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        if (fd.cFileName[0] == L'.') continue;
+        const WCHAR *name = fd.cFileName;
+        WCHAR vin[MAX_PATH] = {0}, vdb[MAX_PATH] = {0}, vcf[MAX_PATH] = {0};
+        _snwprintf(vin, MAX_PATH - 1,
+            L"%ls\\Speechify\\%ls\\%ls\\%ls.vin",  docs, lang, name, name);
+        _snwprintf(vdb, MAX_PATH - 1,
+            L"%ls\\Speechify\\%ls\\%ls\\%ls8.vdb", docs, lang, name, name);
+        _snwprintf(vcf, MAX_PATH - 1,
+            L"%ls\\Speechify\\%ls\\%ls\\%ls.vcf",  docs, lang, name, name);
+        if (GetFileAttributesW(vin) == INVALID_FILE_ATTRIBUTES) continue;
+        if (GetFileAttributesW(vdb) == INVALID_FILE_ATTRIBUTES) continue;
+        if (GetFileAttributesW(vcf) == INVALID_FILE_ATTRIBUTES) continue;
+        register_voice_token(base, name, lang, vcf_gender(vcf));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+/* Auto-scan %USERPROFILE%\Documents\Speechify\<lang>\* for every folder
+ * shaped like a language tag (en-US, es-MX, fr-CA, ...), the same rule
+ * spfy_synth's voice search uses. */
 static HRESULT scan_and_register_voices(void)
 {
     WCHAR docs[MAX_PATH] = {0};
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL,
                                  SHGFP_TYPE_CURRENT, docs)))
         return SELFREG_E_CLASS;
-    WCHAR scan_pat[MAX_PATH];
-    _snwprintf(scan_pat, MAX_PATH - 1,
-               L"%ls\\Speechify\\en-US\\*", docs);
-
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(scan_pat, &fd);
-    if (h == INVALID_HANDLE_VALUE) return S_OK;
 
     HKEY base = HKEY_LOCAL_MACHINE;
     HKEY probe;
@@ -1185,21 +1313,15 @@ static HRESULT scan_and_register_voices(void)
         RegCloseKey(probe);
     }
 
+    WCHAR pat[MAX_PATH] = {0};
+    _snwprintf(pat, MAX_PATH - 1, L"%ls\\Speechify\\*", docs);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return S_OK;
     do {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
-        if (fd.cFileName[0] == L'.') continue;
-        const WCHAR *name = fd.cFileName;
-        WCHAR vin[MAX_PATH], vdb[MAX_PATH], vcf[MAX_PATH];
-        _snwprintf(vin, MAX_PATH - 1,
-            L"%ls\\Speechify\\en-US\\%ls\\%ls.vin",  docs, name, name);
-        _snwprintf(vdb, MAX_PATH - 1,
-            L"%ls\\Speechify\\en-US\\%ls\\%ls8.vdb", docs, name, name);
-        _snwprintf(vcf, MAX_PATH - 1,
-            L"%ls\\Speechify\\en-US\\%ls\\%ls.vcf",  docs, name, name);
-        if (GetFileAttributesW(vin) == INVALID_FILE_ATTRIBUTES) continue;
-        if (GetFileAttributesW(vdb) == INVALID_FILE_ATTRIBUTES) continue;
-        if (GetFileAttributesW(vcf) == INVALID_FILE_ATTRIBUTES) continue;
-        register_voice_token(base, name);
+        if (!sapi_lang_shaped(fd.cFileName)) continue;
+        register_lang_dir(base, docs, fd.cFileName);
     } while (FindNextFileW(h, &fd));
     FindClose(h);
     return S_OK;

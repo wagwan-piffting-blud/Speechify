@@ -5,7 +5,7 @@ from pathlib import Path
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-WAV = Path(argv[1]).expanduser().resolve() if len(argv) > 1 else Path('c:/tmp/test.wav').resolve()
+WAV = Path(argv[1]).expanduser().resolve() if len(argv) > 1 else Path('/home/wags/ctmp/test.wav').resolve()
 
 wav_filename_only = WAV.stem
 print(f"Analyzing WAV file: {WAV}  (name only: {wav_filename_only})")

@@ -4,6 +4,7 @@
   "display": "CRS Mara",
   "lang": "en-US",
   "version": "2026.08.31",
+  "skip": true,
   "files": [
     {
       "name": "crsmara.vin",

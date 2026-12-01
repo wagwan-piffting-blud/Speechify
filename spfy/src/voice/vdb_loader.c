@@ -97,6 +97,146 @@ static void vdb_find_data_body(const uint8_t *buf, size_t n, size_t *d0, size_t 
     if (found == 1) { *d0 = b0; *d1 = b1; }
 }
 
+/* SPZ: our lossless, cut storage for rebuilt voices (en-US/crysmara
+ * build_tools/spz.py is the encoder and the reference decoder). */
+static uint32_t xr32(const uint8_t *p, uint8_t x)
+{
+    return (uint32_t)(uint8_t)(p[0] ^ x) | ((uint32_t)(uint8_t)(p[1] ^ x) << 8)
+         | ((uint32_t)(uint8_t)(p[2] ^ x) << 16)
+         | ((uint32_t)(uint8_t)(p[3] ^ x) << 24);
+}
+
+static int spz_open(spfy_vdb_t *v)
+{
+    const uint8_t x = v->data_xor;
+    if (v->data_n < 12) return SPFY_E_FORMAT;
+    uint32_t magic = xr32(v->data, x);
+    size_t hdr_n = 12u;
+    uint32_t qstep = 1u;
+    if (magic == SPFY_FOURCC('S','P','Z','2')) {
+        if (v->data_n < 16) return SPFY_E_FORMAT;
+        qstep = xr32(v->data + 12, x);
+        if (qstep < 1u || qstep > 64u) return SPFY_E_FORMAT;
+        hdr_n = 16u;
+    } else if (magic != SPFY_FOURCC('S','P','Z','1')) {
+        return SPFY_E_FORMAT;
+    }
+    uint32_t n = xr32(v->data + 4, x), pcm = xr32(v->data + 8, x);
+    if (n + 1u != v->n_indx_entries || hdr_n + (size_t)n * 8u > v->data_n)
+        return SPFY_E_FORMAT;
+    size_t blobs_n = v->data_n - hdr_n - (size_t)n * 8u;
+    v->spz_tab = v->data + hdr_n;
+    v->spz_blobs = v->spz_tab + (size_t)n * 8u;
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t o = xr32(v->spz_tab + 8u * i, x), l = xr32(v->spz_tab + 8u * i + 4, x);
+        if ((size_t)o + l > blobs_n) return SPFY_E_FORMAT;
+    }
+    v->spz_n = n;
+    v->spz_qstep = qstep;
+    v->spz_cache = (int16_t **)calloc(n ? n : 1u, sizeof *v->spz_cache);
+    if (!v->spz_cache) return SPFY_E_NOMEM;
+    v->data_n = pcm;
+    v->bytes_per_sample = 2u;
+    return SPFY_OK;
+}
+
+typedef struct { const uint8_t *b; size_t n_bits, p; } spz_bits;
+
+static uint32_t spz_read(spz_bits *r, unsigned w)
+{
+    uint32_t v = 0;
+    for (unsigned i = 0; i < w; ++i, ++r->p)
+        v = (v << 1) | (r->p < r->n_bits ? (uint32_t)((r->b[r->p >> 3] >> (7u - (r->p & 7u))) & 1u) : 0u);
+    return v;
+}
+
+static uint32_t spz_unary(spz_bits *r)
+{
+    uint32_t q = 0;
+    while (r->p < r->n_bits && ((r->b[r->p >> 3] >> (7u - (r->p & 7u))) & 1u)) { ++q; ++r->p; }
+    ++r->p;
+    return q;
+}
+
+static int16_t *spz_decode_entry(const spfy_vdb_t *v, uint32_t k)
+{
+    const uint8_t x = v->data_xor;
+    uint32_t off = xr32(v->spz_tab + 8u * k, x), len = xr32(v->spz_tab + 8u * k + 4, x);
+    uint8_t *blob = (uint8_t *)malloc(len ? len : 1u);
+    if (!blob) return NULL;
+    for (uint32_t i = 0; i < len; ++i) blob[i] = v->spz_blobs[off + i] ^ x;
+    int16_t *out = NULL;
+    if (len < 6) goto done;
+    uint32_t n = le_u32(blob);
+    uint16_t ns = le_u16(blob + 4);
+    size_t hp = 6u + 8u * (size_t)ns;
+    if (hp + 4u > len) goto done;
+    out = (int16_t *)calloc(n ? n : 1u, sizeof *out);
+    if (!out) goto done;
+    spz_bits r = { blob + hp + 4u, le_u32(blob + hp), 0 };
+    if (r.n_bits > (size_t)(len - hp - 4u) * 8u) r.n_bits = (size_t)(len - hp - 4u) * 8u;
+    int32_t qstep = (int32_t)(v->spz_qstep ? v->spz_qstep : 1u);
+    for (uint16_t s = 0; s < ns; ++s) {
+        uint32_t a = le_u32(blob + 6u + 8u * s), sl = le_u32(blob + 10u + 8u * s);
+        if ((uint64_t)a + sl > n) break;
+        int32_t h0 = 0, h1 = 0, h2 = 0;
+        for (uint32_t o0 = 0; o0 < sl; o0 += 256u) {
+            uint32_t hdr = spz_read(&r, 6), order = hdr >> 4, kk = hdr & 15u;
+            uint32_t bl = (sl - o0 < 256u) ? sl - o0 : 256u;
+            for (uint32_t i = 0; i < bl; ++i) {
+                uint32_t q = spz_unary(&r), z;
+                if (q >= 32u) z = spz_read(&r, 21);
+                else          z = (q << kk) | spz_read(&r, kk);
+                int32_t res = (z & 1u) ? -(int32_t)((z + 1u) >> 1) : (int32_t)(z >> 1);
+                res *= qstep;
+                int32_t pred = order == 0 ? 0
+                             : order == 1 ? h2
+                             : order == 2 ? 2 * h2 - h1
+                             : 3 * h2 - 3 * h1 + h0;
+                int32_t val = pred + res;
+                if (qstep > 1) {
+                    if (val > 32767) val = 32767;
+                    else if (val < -32768) val = -32768;
+                }
+                out[a + o0 + i] = (int16_t)val;
+                h0 = h1; h1 = h2; h2 = val;
+            }
+        }
+    }
+done:
+    free(blob);
+    return out;
+}
+
+static size_t spz_decode(const spfy_vdb_t *vdb, size_t byte_off, size_t n_samples, int16_t *dst)
+{
+    size_t done = 0;
+    while (done < n_samples && byte_off < vdb->data_n) {
+        uint32_t lo = 0, hi = vdb->spz_n;
+        while (hi - lo > 1u) {
+            uint32_t mid = (lo + hi) / 2u;
+            if (vdb->indx_entries[mid].data_offset <= byte_off) lo = mid; else hi = mid;
+        }
+        uint32_t e0 = vdb->indx_entries[lo].data_offset, e1 = vdb->indx_entries[lo + 1].data_offset;
+        if (byte_off < e0 || byte_off >= e1) break;
+        int16_t *pcm = vdb->spz_cache[lo];
+        if (!pcm) {
+            pcm = spz_decode_entry(vdb, lo);
+            if (!pcm) break;
+            if (!__sync_bool_compare_and_swap(&vdb->spz_cache[lo], NULL, pcm)) {
+                free(pcm);
+                pcm = vdb->spz_cache[lo];
+            }
+        }
+        size_t first = (byte_off - e0) / 2u, avail = (e1 - byte_off) / 2u;
+        size_t take = n_samples - done < avail ? n_samples - done : avail;
+        memcpy(dst + done, pcm + first, take * sizeof *dst);
+        done += take;
+        byte_off += take * 2u;
+    }
+    return done;
+}
+
 int spfy_vdb_load(const char *path, spfy_vdb_t *out)
 {
     if (!path || !out) return SPFY_E_INVAL;
@@ -171,6 +311,10 @@ int spfy_vdb_load(const char *path, spfy_vdb_t *out)
     rc = parse_indx(out);
     if (rc != SPFY_OK) { spfy_vdb_free(out); return rc; }
 
+    if (out->fmt_tag == SPFY_VDB_TAG_SPZ) {
+        rc = spz_open(out);
+        if (rc != SPFY_OK) { spfy_vdb_free(out); return rc; }
+    }
     return SPFY_OK;
 }
 
@@ -182,7 +326,8 @@ int spfy_vdb_require_supported(const spfy_vdb_t *vdb, const char *path)
      * gives `Speechify-Vox-en-US-tom-8kHz-3.0-0.i386.rpm` and the -16kHz
      * sibling -- and they install side by side in one voice directory. */
     int ok = (vdb->fmt_tag == 0x0007u && vdb->bytes_per_sample == 1u)
-          || (vdb->fmt_tag == 0x0001u && vdb->bytes_per_sample == 2u);
+          || (vdb->fmt_tag == 0x0001u && vdb->bytes_per_sample == 2u)
+          || (vdb->fmt_tag == SPFY_VDB_TAG_SPZ && vdb->spz_cache);
     if (!ok) {
         fprintf(stderr,
                 "spfy: error: vdb: '%s' has wFormatTag=%u at %u Hz; spfy "
@@ -235,6 +380,12 @@ size_t spfy_vdb_decode(const spfy_vdb_t *vdb, size_t rec_off,
     if (!vdb || !dst || n_samples == 0) return 0;
     size_t bps = vdb->bytes_per_sample ? vdb->bytes_per_sample : 1u;
     size_t byte_off = rec_off + sample_off * bps;
+    if (vdb->spz_cache) {
+        size_t got = spz_decode(vdb, byte_off, n_samples, dst);
+        if (got < n_samples)
+            memset(dst + got, 0, (n_samples - got) * sizeof *dst);
+        return got;
+    }
     size_t avail = 0;
     if (byte_off < vdb->data_n) avail = (vdb->data_n - byte_off) / bps;
     size_t got = (n_samples < avail) ? n_samples : avail;

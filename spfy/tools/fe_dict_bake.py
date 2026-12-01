@@ -1,7 +1,7 @@
 """Bake a (text -> ARPAbet) dictionary by driving spfy_dumpwav --g2p.
 
-Input: c:/tmp/fe_lts_records.csv (36,724 unique words from registry-A/B).
-Output: c:/tmp/fe_dict.jsonl (one JSON object per word).
+Input: /home/wags/ctmp/fe_lts_records.csv (36,724 unique words from registry-A/B).
+Output: /home/wags/ctmp/fe_dict.jsonl (one JSON object per word).
 
 Strategy: batch ~100 words per --g2p call separated by '. ' to force one
 ARPAbet group per word. Parse the output by splitting on 'pau' boundaries.
@@ -14,9 +14,9 @@ import csv, subprocess, json, time, sys
 from pathlib import Path
 import os
 
-EXE = os.path.expanduser("~/Documents/Speechify/bin/spfy_dumpwav.exe")
-CSV_IN = "c:/tmp/fe_lts_records.csv"
-JSONL_OUT = "c:/tmp/fe_dict.jsonl"
+EXE = os.path.expanduser("~/Documents/Speechify/bin/spfy_dumpwav")
+CSV_IN = "/home/wags/ctmp/fe_lts_records.csv"
+JSONL_OUT = "/home/wags/ctmp/fe_dict.jsonl"
 BATCH_SIZE = 25    # engine caps ARPAbet output at 256 tokens; 35 hit the
                     # cap on ~14% of batches (long-word density). 25 keeps
                     # most batches under the cap with mid-syllable margin.

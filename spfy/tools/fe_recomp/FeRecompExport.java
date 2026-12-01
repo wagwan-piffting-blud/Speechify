@@ -1,7 +1,7 @@
 // Ghidra script: export SWIttsFe-en-US.dll's functions, basic blocks, block
 // successors and resolved computed-flow targets as JSON lines, the input to
 // recomp.py. Run on the analysed program (image base 07dd0000); writes
-// C:/tmp/fe_recomp/ghidra_export.jsonl (gzip it into data/ to keep it).
+// /home/wags/ctmp/fe_recomp/ghidra_export.jsonl (gzip it into data/ to keep it).
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.listing.*;
 import ghidra.program.model.address.*;
@@ -16,7 +16,7 @@ public class FeRecompExport extends GhidraScript {
 
     @Override
     public void run() throws Exception {
-        File out = new File("C:/tmp/fe_recomp/ghidra_export.jsonl");
+        File out = new File("/home/wags/ctmp/fe_recomp/ghidra_export.jsonl");
         out.getParentFile().mkdirs();
         PrintWriter w = new PrintWriter(new BufferedWriter(new OutputStreamWriter(new FileOutputStream(out), "UTF-8")));
         Listing listing = currentProgram.getListing();

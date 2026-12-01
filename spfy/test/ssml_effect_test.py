@@ -106,7 +106,7 @@ CASES = [
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", default=r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe")
+    ap.add_argument("--exe", default=r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth")
     ap.add_argument("--voice", default="tom")
     args = ap.parse_args()
 

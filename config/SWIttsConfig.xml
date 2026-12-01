@@ -81,11 +81,11 @@
   </param>
 
   <param name="tts.voice.name">
-     <value> tom </value> <!-- can be one of crsmara, crstom, tom, jill, felix, javier, paulina; the language folder the voice data is stored in MUST match below -->
+     <value> tom </value> <!-- should be the LOWERCASE name of the voice folder; the language folder the voice folder is stored in MUST match the language specified below. example values: `tom`, `crysmara`, `mikecraig`, `jill` -->
   </param>
 
   <param name="tts.voice.format">
-     <value> 8 </value> <!-- ONLY CHANGE to 16 if you have a 16 kHz vdb available -->
+     <value> 8 </value> <!-- ONLY change to 16 if you have a 16kHz vdb available! -->
   </param>
 
   <param name="tts.voice.language">

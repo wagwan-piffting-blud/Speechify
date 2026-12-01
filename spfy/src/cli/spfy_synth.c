@@ -31,6 +31,7 @@
 #include "../voice/vcf_matrix.h"
 #include "../voice/chunk_table.h"
 #include "../usel/anchor_score.h"
+#include "../usel/s215.h"
 #include "../usel/build_graph.h"
 #include "../usel/syl_span.h"
 #include "../usel/hash.h"
@@ -819,6 +820,120 @@ static int env_flag_off(const char *name)
     return e && *e == '0';
 }
 
+/* s2m prosody (SPFY_S2M_PROSODY): absolute pitch targets for the sub-units of
+ * one push. Built only for a run a prosody row covers; NULL everywhere else,
+ * so no other unit is warped. */
+#define S2M_RUN_MAX 64u
+typedef struct {
+    const spfy_pmarks_t *marks;
+    uint32_t n;
+    uint32_t uid[S2M_RUN_MAX];
+    uint32_t off[S2M_RUN_MAX];      /* sub-unit start, samples past the pre-roll */
+    float    hz[S2M_RUN_MAX];       /* 0 = leave natural */
+    float    stretch;               /* push duration factor; 1 = none */
+} s2m_warp_t;
+
+#define S2M_MAX_ST 12.0
+#define S2M_MARKS  512
+
+/* Unlike the prosody stage's mark walk, each sub-unit's marks are laid from
+ * that sub-unit's own start: the generated marks stop at the last glottal
+ * pulse, so chaining them unit to unit drifts by the unmarked tail of every
+ * unit. A lead-in (first element: unit start -> first mark) is not a period,
+ * so its natural F0 is taken from the next mark of the same unit. Returns the
+ * mark count (0 when under 2); *any says whether a mark carries a target. */
+static int s2m_warp_marks(const s2m_warp_t *sw, size_t n, uint32_t sample_rate,
+                          int16_t *mk, float *tg, int *any_out)
+{
+    int nm = 0, any = 0;
+    int32_t prev = 0;
+    const char *sv = spfy_env("SPFY_PROSODY_SOFT_ST");
+    const int soft = !(sv && *sv == '0');
+    const double max_st = S2M_MAX_ST;
+    *any_out = 0;
+    if (!sw || !sw->marks || sample_rate == 0) return 0;
+    for (uint32_t k = 0; k < sw->n && nm < S2M_MARKS; ++k) {
+        const int16_t *pp = NULL;
+        int c = spfy_pmarks_get(sw->marks, sw->uid[k], &pp);
+        int32_t pos = (int32_t)sw->off[k];
+        for (int i = 0; i < c && nm < S2M_MARKS; ++i) {
+            pos += (pp[i] > 0) ? pp[i] : 1;
+            if (pos <= prev || pos - prev > INT16_MAX) continue;
+            if ((size_t)pos >= n) break;
+            int32_t per = (i > 0) ? pp[i] : (i + 1 < c ? pp[i + 1] : 0);
+            double r = 0.0;
+            if (sw->hz[k] > 0.0f && per > 0) {
+                double nat = (double)sample_rate / (double)per;
+                if (nat >= 50.0 && nat <= 400.0) {
+                    double st = 12.0 * log2((double)sw->hz[k] / nat);
+                    if (st >  max_st - 0.5) st =  max_st - 0.5;
+                    if (st < -max_st + 0.5) st = -max_st + 0.5;
+                    /* Pre-invert the warp's tanh limiter so the target lands. */
+                    if (soft) st = max_st * atanh(st / max_st);
+                    r = pow(2.0, st / 12.0);
+                }
+            }
+            mk[nm] = (int16_t)(pos - prev);
+            tg[nm] = (r > 0.0)
+                   ? (float)((double)sample_rate / (double)mk[nm] * r) : 0.0f;
+            if (r > 0.0) any = 1;
+            prev = pos;
+            ++nm;
+        }
+    }
+    *any_out = any;
+    return nm >= 2 ? nm : 0;
+}
+
+/* The decoded push is [pre][content][over-read]. Pitch alone warps the
+ * content in place. With a stretch too, the content is rebuilt
+ * pitch-synchronously at its new length and WSOLA then plays it straight:
+ * WSOLA's own stretch cannot hold a period longer than its lag range, which
+ * a ~64 Hz creak is, and it smeared the warped pulses. */
+static void s2m_apply(int16_t **io_buf, size_t *io_n, size_t pre_n,
+                      size_t *io_nominal, size_t *io_lim, const s2m_warp_t *sw,
+                      uint32_t sample_rate)
+{
+    int16_t mk[S2M_MARKS];
+    float   tg[S2M_MARKS];
+    int16_t *buf = *io_buf;
+    size_t n = *io_n, nom = *io_nominal;
+    int any;
+    if (!buf || pre_n >= n || nom == 0 || pre_n + nom > n) return;
+    if (sw->stretch == 1.0f || !(sw->stretch > 0.0f)) {
+        int nm = s2m_warp_marks(sw, n - pre_n, sample_rate, mk, tg, &any);
+        if (nm && any)
+            spfy_prosody_warp_unit(buf + pre_n, n - pre_n, mk, nm, tg,
+                                   (float)S2M_MAX_ST, (int)sample_rate);
+        return;
+    }
+    int nm = s2m_warp_marks(sw, nom, sample_rate, mk, tg, &any);
+    size_t nout = (size_t)lrint((double)nom * (double)sw->stretch);
+    size_t over = n - pre_n - nom;
+    int16_t *nb = nm ? (int16_t *)malloc((pre_n + nout + over) * sizeof *nb)
+                     : NULL;
+    if (!nb || nout == 0) {
+        free(nb);
+        return;
+    }
+    if (spfy_prosody_warp_stretch(buf + pre_n, nom, mk, nm, tg,
+                                  (float)S2M_MAX_ST, (int)sample_rate,
+                                  nb + pre_n, nout) != 0) {
+        free(nb);
+        return;
+    }
+    memcpy(nb, buf, pre_n * sizeof *nb);
+    memcpy(nb + pre_n + nout, buf + pre_n + nom, over * sizeof *nb);
+    if (*io_lim >= pre_n + nom)
+        *io_lim = *io_lim + nout - nom;
+    else if (*io_lim > pre_n + nout)
+        *io_lim = pre_n + nout;
+    free(buf);
+    *io_buf = nb;
+    *io_n = pre_n + nout + over;
+    *io_nominal = nout;
+}
+
 /* Invert the durt CART's duration domain: f0_context code -> milliseconds.
  *
  * durt targets are predicted in the same quantized domain the D cost scores
@@ -1165,7 +1280,8 @@ static int append_recording_span(spfy_wsola_streamer_t *ws,
                                  float vol_gain,
                                  const prosody_stage_t *pros,
                                  const unit_ref_t *ref,
-                                 const pau_resize_t *pau, uint32_t n_pau)
+                                 const pau_resize_t *pau, uint32_t n_pau,
+                                 const s2m_warp_t *sw)
 {
     int16_t *buf = NULL; size_t n = 0, nominal_n = 0, pre_n = 0, lim_n = 0;
     /* Over-decode by SPFY_WSOLA_MAX_LAG_DEFAULT (= engine's lag search
@@ -1214,7 +1330,7 @@ static int append_recording_span(spfy_wsola_streamer_t *ws,
     }
     /* Prosody stage: warp this unit's pitch toward the FE-derived contour,
      * pre-join, using the exact VDB marks. */
-    if (pros && pros->on && ref && buf) {
+    if (pros && pros->on && ref && buf && !sw) {
         /* Concatenate the run's per-uid marks, exactly as the engine's
          * getPitchMarks walks consecutive sub-units. */
         int16_t mk[512];
@@ -1436,6 +1552,8 @@ static int append_recording_span(spfy_wsola_streamer_t *ws,
                                    pros->contour.p.max_st, (int)sample_rate);
         }
     }
+    if (sw)
+        s2m_apply(&buf, &n, pre_n, &nominal_n, &lim_n, sw, sample_rate);
     /* Engine-faithful path. */
     static int legacy = -1;
     if (legacy < 0) legacy = (spfy_env("SPFY_WSOLA_LEGACY") != NULL);
@@ -1495,6 +1613,36 @@ static uint32_t out_pos(const spfy_wav_writer_t *w, uint32_t pos)
     return (uint32_t)((double)pos / (double)w->stretch + 0.5);
 }
 
+/* FUN_08e92450 + FUN_08e917a0 (SWIttsUSel): a WsolaUnit batch takes the next
+ * path unit iff it is next_of(prev) -- uid+1 in the SAME recording, a
+ * recording's last unit mapping to n_units-2 -- AND its flag_b is set. There
+ * is no exception for the trailing silence uid: crysmara "...Pennsylvania."
+ * ends 390520 390521 390522 390523 and the engine plays all four as one
+ * batch. The cross-recording n_units-2 case is not merged here: the engine
+ * reads that batch out of the FIRST unit's recording with position-delta
+ * lengths, which overruns a cut VDB ("File end is beyond the speech DB end",
+ * the whole utterance lost). SPFY_RUN_LEGACY=1: pre-2026-11-21 rule (no
+ * flag_b test, never into SILENCE_UID). */
+static int run_continues(const spfy_voice_t *v, uint32_t v_prev,
+                         uint32_t v_next)
+{
+    static int legacy = -1;
+    if (legacy < 0) legacy = (spfy_env("SPFY_RUN_LEGACY") != NULL);
+    if (v_next == 0 || v_next >= v->units.n_units) return 0;
+    if (legacy && v_next == SILENCE_UID(v)) return 0;
+    if (v_next != v_prev + 1u) return 0;
+    if (!legacy && !spfy_unit_flag_b(&v->units, v_next)) return 0;
+    spfy_unit_record_t rn, rp;
+    if (spfy_unit_record_get(&v->units, v_next, &rn) != SPFY_OK) return 0;
+    if (spfy_unit_record_get(&v->units, v_prev, &rp) != SPFY_OK) return 0;
+    /* Sanity: uid+1 should always imply same file_idx and contiguous
+     * local_pos in a well-formed VDB. */
+    if (rn.file_idx != rp.file_idx) return 0;
+    if (rn.local_pos < rp.local_pos
+        || rn.local_pos > rp.local_pos + rp.dur_like + 64u) return 0;
+    return 1;
+}
+
 static void prosody_slot_out_dur(const spfy_voice_t *v,
                                  const uint32_t *path_uids, uint32_t n_slots,
                                  const uint32_t *hp_to_post,
@@ -1533,17 +1681,8 @@ static void prosody_slot_out_dur(const spfy_voice_t *v,
         uint32_t run_n = 1;
         if (!no_run) {
             while (s + run_n < n_slots) {
-                uint32_t v_prev = path_uids[s + run_n - 1];
-                uint32_t v_next = path_uids[s + run_n];
-                if (v_next == 0 || v_next == SILENCE_UID(v)
-                    || v_next >= v->units.n_units) break;
-                if (v_next != v_prev + 1u) break;
-                spfy_unit_record_t rn, rp;
-                if (spfy_unit_record_get(&v->units, v_next, &rn) != SPFY_OK) break;
-                if (spfy_unit_record_get(&v->units, v_prev, &rp) != SPFY_OK) break;
-                if (rn.file_idx != rp.file_idx) break;
-                if (rn.local_pos < rp.local_pos
-                    || rn.local_pos > rp.local_pos + rp.dur_like + 64u) break;
+                if (!run_continues(v, path_uids[s + run_n - 1],
+                                   path_uids[s + run_n])) break;
                 ++run_n;
             }
         }
@@ -2151,6 +2290,31 @@ static int inline_pau_p_at(const fe_parsed_t *parsed, uint32_t phrase_idx,
     return 0;
 }
 
+static float inline_pau_target_ms_at(const fe_parsed_t *parsed,
+                                     uint32_t phrase_idx, uint32_t si,
+                                     int lo, int hi);
+
+/* Samples for an inline pau: the FE-clock target ROUNDED TO NEAREST ms
+ * (round-half-even), times samples per ms. The target is p/2 +/- a few
+ * float32 ULPs that depend on the absolute clock, so for the digit-group
+ * pause (p25) it lands either side of 12.5: "555-1212" (clock 1225 ms,
+ * 12.4999886) -> 12 ms = 96 samples and "211-1448" (1125 ms, 12.5000477)
+ * -> 13 ms = 104, both byte-identical with the vendor; the old ceil(p/2)
+ * gave 104 for both. Same value as before for every even p (all `\!pN`).
+ * SPFY_INLINE_PAU_CEIL_MS=1 restores ceil(p/2). */
+static uint32_t inline_pau_smp(const fe_parsed_t *parsed, uint32_t phrase_idx,
+                               uint32_t si, int lo, int hi, uint32_t sps)
+{
+    static int ceil_ms = -1;
+    if (ceil_ms < 0) ceil_ms = (spfy_env("SPFY_INLINE_PAU_CEIL_MS") != NULL);
+    uint32_t p = (uint32_t)inline_pau_p_at(parsed, phrase_idx, si, lo, hi);
+    if (!p) return 0u;
+    if (ceil_ms) return ((p + 1u) / 2u) * sps;
+    float t = inline_pau_target_ms_at(parsed, phrase_idx, si, lo, hi);
+    if (!(t > 0.0f)) return ((p + 1u) / 2u) * sps;
+    return (uint32_t)rintf(t) * sps;
+}
+
 /* The same slot walk, returning the pause's TARGET in engine milliseconds
  * from the FE's own duration clock instead of the nominal p/2.
  *
@@ -2244,7 +2408,86 @@ typedef struct {
     float                    edge_k;     /* scale * join_w */
     float                    edge_off;
     int                      edge_all;
+    /* SPFY_USE_EDGEFRAMES=<file>: the DLL's join method 2 as a whole (VCF
+     * use_edgeframes, FUN_08e8edd0): no table lookup, every non-adjacent
+     * pair priced live, and the F0-edge term added to every such join. */
+    int                      edge_f0;
+    /* SPFY_JOIN_KIND (2.x experiments, NOT engine behaviour): join prices by
+     * where the join falls -- slot_kind[dag slot] 0 mid-phone, 1 phone
+     * boundary inside a syllable, 2 word boundary, 3 pause (either side),
+     * 4 syllable boundary inside a word; kw[kind] = {cell
+     * weight, hit offset, miss cost, F0-curve weight}. Continuations stay
+     * free. */
+    const uint8_t           *slot_kind;
+    uint32_t                 slot_kind_n;
+    int                      kind_on;
+    float                    kw[5][4];
 } join_ctx_t;
+
+static int jk_first_child(const spfy_slot_tree_t *t, uint32_t s)
+{
+    uint32_t p = t->slots[s].parent_idx;
+    if (p == UINT32_MAX) return 1;
+    return t->slots[p].n_children > 0 && t->slots[p].child_idx[0] == s;
+}
+
+/* SPFY_JOIN_KIND="cell,hit,miss,curve" x {mid-phone, phone, word[, pause[,
+ * syllable]]}: twelve, sixteen or twenty numbers (with twelve, pauses take the
+ * word prices; below twenty, syllable boundaries take the phone prices). Fills
+ * jc's per-kind prices and returns the per-DAG-slot kind of a join INTO that
+ * slot (caller frees), or NULL when unset or malformed. A half-phone's second
+ * half is a mid-phone join, a first half a phone boundary inside a syllable,
+ * a syllable boundary inside a word, or a word boundary; anchors take the
+ * kind of their start; silence slots are pauses. */
+static uint8_t *join_kind_slots(const spfy_slot_tree_t *t, const spfy_voice_t *v,
+                                uint32_t (*ctx)[5], join_ctx_t *jc)
+{
+    const char *e = spfy_env("SPFY_JOIN_KIND");
+    if (!e || !*e) return NULL;
+    float f[20];
+    int n = 0;
+    const char *p = e;
+    while (n < 20) {
+        char *end;
+        f[n] = strtof(p, &end);
+        if (end == p) break;
+        ++n;
+        p = end;
+        if (*p == ',') ++p;
+    }
+    if (n != 12 && n != 16 && n != 20) return NULL;
+    if (n == 12) memcpy(f + 12, f + 8, 4 * sizeof *f);
+    if (n < 20) memcpy(f + 16, f + 4, 4 * sizeof *f);
+    uint8_t *kinds = (uint8_t *)malloc(t->n_slots ? t->n_slots : 1u);
+    if (!kinds) return NULL;
+    for (uint32_t s = 0; s < t->n_slots; ++s) {
+        uint8_t kind = 2;
+        if (t->slots[s].kind == SPFY_SK_HALFPHONE) {
+            uint32_t c2 = ctx[s][2];
+            if (ctx_is_silence(v, c2)) {
+                kind = 3;
+            } else if (c2 & 1u) {
+                kind = 0;
+            } else {
+                for (uint32_t c = s; c != UINT32_MAX && t->slots[c].kind != SPFY_SK_WORD;
+                     c = t->slots[c].parent_idx) {
+                    if (!jk_first_child(t, c)) {
+                        kind = t->slots[c].kind == SPFY_SK_SYLLABLE ? 4 : 1;
+                        break;
+                    }
+                }
+            }
+        } else if (t->slots[s].kind == SPFY_SK_SYLLABLE) {
+            kind = jk_first_child(t, s) ? 2 : 4;
+        }
+        kinds[s] = kind;
+    }
+    memcpy(jc->kw, f, sizeof f);
+    jc->slot_kind = kinds;
+    jc->slot_kind_n = t->n_slots;
+    jc->kind_on = 1;
+    return kinds;
+}
 
 typedef struct {
     float   *buf;
@@ -2258,7 +2501,8 @@ static const edge_cache_t *edge_cache_get(void)
     static int tried = 0;
     if (tried) return ec.buf ? &ec : NULL;
     tried = 1;
-    const char *p = spfy_env("SPFY_JOIN_EDGE");
+    const char *p = spfy_env("SPFY_USE_EDGEFRAMES");
+    if (!p || !*p) p = spfy_env("SPFY_JOIN_EDGE");
     FILE *f = (p && *p) ? fopen(p, "rb") : NULL;
     if (!f) return NULL;
     uint32_t hdr[3];
@@ -2428,48 +2672,1765 @@ static float *build_unit_power(const spfy_voice_t *v, uint32_t *out_n,
 }
 
 /* SPFY_TARGET_ORACLE_FILE: "phrase slot uid" lines. Each listed slot's
- * SELECTION targets become that unit's own stored duration code and f0_start
- * (SPFY_TARGET_ORACLE_WHAT = d | f | df, default df). The WSOLA duration
- * target is captured before this and is unaffected. Experiment only. */
-static void target_oracle_apply(const spfy_voice_t *v, uint32_t phrase,
-                                uint32_t slot, spfy_anchor_cart_t *cart)
+ * SELECTION targets become that unit's own stored values: d = duration code,
+ * f = f0_start, s = the five prosodic-position (SP) bytes
+ * (SPFY_TARGET_ORACLE_WHAT, any of d f s; default df). The WSOLA duration
+ * target and the CART inputs are taken before this and are unaffected.
+ * Experiment only. */
+static struct {
+    int       loaded, use_d, use_f, use_s;
+    uint32_t *tab;
+    size_t    n;
+} g_oracle = { 0, 1, 1, 0, NULL, 0 };
+
+static int target_oracle_unit(const spfy_voice_t *v, uint32_t phrase,
+                              uint32_t slot, spfy_unit_record_t *r)
 {
-    static int loaded = 0, use_d = 1, use_f = 1;
-    static uint32_t *tab = NULL;
-    static size_t n = 0;
-    if (!loaded) {
-        loaded = 1;
+    if (!g_oracle.loaded) {
+        g_oracle.loaded = 1;
         const char *path = spfy_env("SPFY_TARGET_ORACLE_FILE");
         const char *what = spfy_env("SPFY_TARGET_ORACLE_WHAT");
         if (what && *what) {
-            use_d = strchr(what, 'd') != NULL;
-            use_f = strchr(what, 'f') != NULL;
+            g_oracle.use_d = strchr(what, 'd') != NULL;
+            g_oracle.use_f = strchr(what, 'f') != NULL;
+            g_oracle.use_s = strchr(what, 's') != NULL;
         }
         FILE *f = (path && *path) ? fopen(path, "r") : NULL;
         if (f) {
             size_t cap = 0;
             unsigned a, b, c;
             while (fscanf(f, "%u %u %u", &a, &b, &c) == 3) {
-                if (n + 3 > cap) {
+                if (g_oracle.n + 3 > cap) {
                     cap = cap ? cap * 2 : 4096;
-                    uint32_t *t = (uint32_t *)realloc(tab, cap * sizeof *tab);
+                    uint32_t *t = (uint32_t *)realloc(g_oracle.tab, cap * sizeof *t);
                     if (!t) break;
-                    tab = t;
+                    g_oracle.tab = t;
                 }
-                tab[n++] = a; tab[n++] = b; tab[n++] = c;
+                g_oracle.tab[g_oracle.n++] = a;
+                g_oracle.tab[g_oracle.n++] = b;
+                g_oracle.tab[g_oracle.n++] = c;
             }
             fclose(f);
         }
     }
-    if (!tab || !cart) return;
-    for (size_t i = 0; i + 2 < n; i += 3) {
-        if (tab[i] != phrase || tab[i + 1] != slot) continue;
-        spfy_unit_record_t r;
-        if (spfy_unit_record_get(&v->units, tab[i + 2], &r) != SPFY_OK) return;
-        if (use_d && cart->durt_valid) cart->durt_mean = (float)r.f0_context;
-        if (use_f && cart->f0tr_valid && r.f0_start) cart->f0tr_mean = (float)r.f0_start;
+    if (!g_oracle.tab) return 0;
+    for (size_t i = 0; i + 2 < g_oracle.n; i += 3) {
+        if (g_oracle.tab[i] != phrase || g_oracle.tab[i + 1] != slot) continue;
+        return spfy_unit_record_get(&v->units, g_oracle.tab[i + 2], r) == SPFY_OK;
+    }
+    return 0;
+}
+
+static void target_oracle_apply(const spfy_voice_t *v, uint32_t phrase,
+                                uint32_t slot, spfy_anchor_cart_t *cart)
+{
+    spfy_unit_record_t r;
+    if (!cart || !target_oracle_unit(v, phrase, slot, &r)) return;
+    if (g_oracle.use_d && cart->durt_valid) cart->durt_mean = (float)r.f0_context;
+    if (g_oracle.use_f && cart->f0tr_valid && r.f0_start) cart->f0tr_mean = (float)r.f0_start;
+}
+
+static void target_oracle_sp(const spfy_voice_t *v, uint32_t phrase,
+                             uint32_t slot, uint32_t sp[5])
+{
+    spfy_unit_record_t r;
+    if (!target_oracle_unit(v, phrase, slot, &r) || !g_oracle.use_s) return;
+    sp[0] = r.sp_syl_in_phrase;
+    sp[1] = r.sp_syl_type;
+    sp[2] = r.sp_word_in_phrase;
+    sp[3] = r.sp_syl_in_word;
+    sp[4] = r.sp_phone_in_syl;
+}
+
+/* Speechify 2 mode (s2m: SPFY_2_MODE=1, -2 / --s2m, `\!s2m`) is the voice's
+ * learned 2.1.5 selector, <name>.s215 beside the VIN (s215_model below).
+ *
+ * The tables that used to be the mode are retired from it: no table beside a
+ * voice is read. What follows is kept as research switches only, each table
+ * read when its own variable names a file and the mode is on without a model.
+ *
+ * SPFY_S2M_PINS: 2.1.5 unit picks for words in context. Lines "word prev next uid
+ * ..." ('*' any word, '^' phrase start, '$' phrase end; '#' comments). A row
+ * pins every half-phone of the word when its uid count matches the word's
+ * half-phones; the most specific row wins. Pins go through pin_lookup, so the
+ * DP re-prices the neighbours' joins and contradicting anchors are dropped.
+ *
+ * SPFY_S2M_PROSODY: same matching, rows "word prev next rate hz_1 .. hz_n".
+ * hz_k is an absolute F0 target for half-phone k ('-' = natural), applied by
+ * PSOLA on that word's units only; rate is the word's duration factor: a
+ * WSOLA unit plan on the word's pushes without targets, a pitch-synchronous
+ * PSOLA stretch on those with (s2m_apply). Uid+1 runs are cut at a covered
+ * word's edges so no other unit is touched.
+ * Off: no table is read, no byte changes. */
+typedef struct {
+    char      word[64], prev[64], next[64];
+    uint32_t  n;
+    uint32_t *uids;
+    float    *hz;
+    float     rate;
+} s2m_pin_t;
+
+static s2m_pin_t *g_s2m;
+static size_t     g_s2m_n;
+static uint32_t  *g_s2m_hp;
+static uint32_t   g_s2m_hp_n;
+static uint32_t   g_s2m_phrase = UINT32_MAX;
+static s2m_pin_t *g_s2m_pr;
+static size_t     g_s2m_pr_n;
+static float     *g_s2m_rate;       /* per half-phone; 0 = not covered */
+static float     *g_s2m_hz;         /* per half-phone; 0 = natural */
+static uint32_t   g_s2m_pr_hp_n;
+static uint32_t   g_s2m_pr_phrase = UINT32_MAX;
+
+/* SPFY_S2M_STEER: rows "word prev next [=] ±uid ...", same
+ * matching but any uid count. -uid leaves the word's half-phone pools, +uid
+ * joins the pool of every half-phone of the word with the same phone and
+ * half (the half is the uid's parity: units are stored L,R pairs;
+ * is_first_half is a different flag); '=' keeps only the + units. A pool
+ * that would empty is left as is. */
+typedef struct {
+    char      word[64], prev[64], next[64];
+    uint32_t  n;
+    int32_t  *uids;
+    int       only;
+} s2m_steer_t;
+
+static s2m_steer_t        *g_s2m_st;
+static size_t              g_s2m_st_n;
+static const s2m_steer_t **g_s2m_st_hp;
+static uint32_t            g_s2m_st_hp_n;
+static uint32_t            g_s2m_st_phrase = UINT32_MAX;
+
+static int s2m_on(void)
+{
+    const char *e = spfy_env("SPFY_2_MODE");
+    return e && *e && *e != '0';
+}
+
+/* Set per utterance when the learned 2.1.5 selector has it (s215_model). */
+static int g_s215_live;
+
+static int s2m_tables_on(void)
+{
+    static const char *const named[] = {
+        "SPFY_S2M_PINS", "SPFY_S2M_PROSODY", "SPFY_S2M_STEER", "SPFY_S2M_APAT"
+    };
+    if (!s2m_on() || g_s215_live) return 0;
+    for (size_t i = 0; i < sizeof named / sizeof named[0]; ++i) {
+        const char *e = spfy_env(named[i]);
+        if (e && *e) return 1;
+    }
+    return 0;
+}
+
+static int s2r_rules_on(void)
+{
+    const char *no = spfy_env("SPFY_S215_NO_S2R");
+    if (no && *no && *no != '0') return 0;
+    return g_s215_live || s2m_tables_on();
+}
+
+static void s2m_env_set(const char *val)
+{
+#if defined(_WIN32)
+    SetEnvironmentVariableA("SPFY_2_MODE", val);
+#else
+    if (val) setenv("SPFY_2_MODE", val, 1);
+    else     unsetenv("SPFY_2_MODE");
+#endif
+    spfy_env_reset();
+}
+
+/* Set by --no-s2m: neither .s2m-enable nor `\!s2m` turns the mode on. */
+static int g_s2m_forbidden = 0;
+
+#ifndef SPFY_SYNTH_NO_MAIN
+/* A .s2m-enable file in the VIN's folder: the voice asks for Speechify 2
+ * mode, as the SAPI shims read it. Only main() asks; the shims check the
+ * file themselves. */
+static int s2m_enable_file(const char *vin)
+{
+    char p[600];
+    size_t L = vin ? strlen(vin) : 0, d = 0;
+    for (size_t i = L; i > 0; --i) {
+        if (vin[i - 1] == '/' || vin[i - 1] == '\\') {
+            d = i;
+            break;
+        }
+    }
+    if (d + sizeof ".s2m-enable" > sizeof p) return 0;
+    memcpy(p, vin, d);
+    memcpy(p + d, ".s2m-enable", sizeof ".s2m-enable");
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+#endif
+
+/* `\!s2m` (or `\s2m`) leading an utterance: Speechify 2 mode for that
+ * utterance only, scoped like `\s4m`. Strips the tag; 1 when one was there. */
+static int s2m_tag_strip(const char **text)
+{
+    const char *p = *text, *q = NULL;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (p[0] == '\\') {
+        if (p[1] == '!' && (p[2] == 's' || p[2] == 'S')
+            && p[3] == '2' && (p[4] == 'm' || p[4] == 'M'))
+            q = p + 5;
+        else if ((p[1] == 's' || p[1] == 'S')
+                 && p[2] == '2' && (p[3] == 'm' || p[3] == 'M'))
+            q = p + 4;
+    }
+    if (!q || isalnum((unsigned char)*q)) return 0;
+    while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') ++q;
+    *text = q;
+    return 1;
+}
+
+typedef struct {
+    char val[64];
+    int  present;
+} s2m_scope_t;
+
+/* A tag-only `\!s2m` utterance (a host split the tag from its words). */
+static int g_s2m_pending = 0;
+
+static void s2m_scope_enter(s2m_scope_t *s)
+{
+#if defined(_WIN32)
+    DWORD n = GetEnvironmentVariableA("SPFY_2_MODE", s->val, sizeof s->val);
+    s->present = n != 0 && n < sizeof s->val;
+#else
+    const char *v = getenv("SPFY_2_MODE");
+    s->present = v != NULL;
+    snprintf(s->val, sizeof s->val, "%s", v ? v : "");
+#endif
+    s2m_env_set("1");
+}
+
+static void s2m_scope_leave(const s2m_scope_t *s)
+{
+    s2m_env_set(s->present ? s->val : NULL);
+}
+
+static void s2m_read(const char *path, int prosody,
+                     s2m_pin_t **out, size_t *out_n)
+{
+    FILE *f = (path && *path) ? fopen(path, "r") : NULL;
+    if (!f) return;
+    char line[4096];
+    size_t cap = 0;
+    while (fgets(line, sizeof line, f)) {
+        s2m_pin_t r;
+        int off = 0;
+        memset(&r, 0, sizeof r);
+        if (line[0] == '#' || sscanf(line, "%63s %63s %63s%n", r.word, r.prev,
+                                     r.next, &off) != 3)
+            continue;
+        uint32_t tmp[256];
+        float    tmh[256];
+        const char *p = line + off;
+        char *end;
+        if (prosody) {
+            r.rate = (float)strtod(p, &end);
+            if (end == p || !(r.rate > 0.0f)) continue;
+            p = end;
+        }
+        while (r.n < 256) {
+            if (prosody) {
+                while (*p == ' ' || *p == '\t') ++p;
+                if (*p == '-' && (p[1] == 0 || isspace((unsigned char)p[1]))) {
+                    tmh[r.n++] = 0.0f;
+                    ++p;
+                    continue;
+                }
+                double h = strtod(p, &end);
+                if (end == p) break;
+                tmh[r.n++] = h > 0.0 ? (float)h : 0.0f;
+            } else {
+                unsigned long u = strtoul(p, &end, 10);
+                if (end == p) break;
+                tmp[r.n++] = (uint32_t)u;
+            }
+            p = end;
+        }
+        if (!r.n) continue;
+        if (prosody) {
+            if ((r.hz = (float *)malloc(r.n * sizeof *r.hz)) == NULL) continue;
+            memcpy(r.hz, tmh, r.n * sizeof *r.hz);
+        } else {
+            if ((r.uids = (uint32_t *)malloc(r.n * sizeof *r.uids)) == NULL)
+                continue;
+            memcpy(r.uids, tmp, r.n * sizeof *r.uids);
+        }
+        if (*out_n == cap) {
+            size_t nc = cap ? cap * 2 : 256;
+            s2m_pin_t *t = (s2m_pin_t *)realloc(*out, nc * sizeof *t);
+            if (!t) { free(r.uids); free(r.hz); break; }
+            *out = t;
+            cap = nc;
+        }
+        (*out)[(*out_n)++] = r;
+    }
+    fclose(f);
+}
+
+static void s2m_st_read(const char *path)
+{
+    FILE *f = (path && *path) ? fopen(path, "r") : NULL;
+    if (!f) return;
+    char line[16384];
+    size_t cap = 0;
+    while (fgets(line, sizeof line, f)) {
+        s2m_steer_t r;
+        int off = 0;
+        memset(&r, 0, sizeof r);
+        if (line[0] == '#' || sscanf(line, "%63s %63s %63s%n", r.word, r.prev,
+                                     r.next, &off) != 3)
+            continue;
+        const char *p = line + off;
+        char *end;
+        uint32_t cap_u = 0;
+        for (;;) {
+            while (*p == ' ' || *p == '\t') ++p;
+            if (*p == '=') {
+                r.only = 1;
+                ++p;
+                continue;
+            }
+            long u = strtol(p, &end, 10);
+            if (end == p || u == 0) break;
+            p = end;
+            if (r.n == cap_u) {
+                uint32_t nc = cap_u ? cap_u * 2 : 64;
+                int32_t *t = (int32_t *)realloc(r.uids, nc * sizeof *t);
+                if (!t) break;
+                r.uids = t;
+                cap_u = nc;
+            }
+            r.uids[r.n++] = (int32_t)u;
+        }
+        if (!r.n) {
+            free(r.uids);
+            continue;
+        }
+        if (g_s2m_st_n == cap) {
+            size_t nc = cap ? cap * 2 : 64;
+            s2m_steer_t *t = (s2m_steer_t *)realloc(g_s2m_st, nc * sizeof *t);
+            if (!t) { free(r.uids); break; }
+            g_s2m_st = t;
+            cap = nc;
+        }
+        g_s2m_st[g_s2m_st_n++] = r;
+    }
+    fclose(f);
+}
+
+static void s2m_st_free(void)
+{
+    for (size_t i = 0; i < g_s2m_st_n; ++i) free(g_s2m_st[i].uids);
+    free(g_s2m_st);
+    g_s2m_st = NULL;
+    g_s2m_st_n = 0;
+}
+
+static void s2m_ap_read(const char *path);
+static void s2m_ap_free(void);
+
+static char g_s2m_vin[512];
+
+void spfy_s2m_note_vin(const char *vin)
+{
+    snprintf(g_s2m_vin, sizeof g_s2m_vin, "%s", vin ? vin : "");
+}
+
+/* The env var's path when set, else <name><ext> beside the noted VIN. */
+static const char *s2m_table(const char *env, const char *ext,
+                             char *buf, size_t n)
+{
+    const char *e = spfy_env(env);
+    size_t L = strlen(g_s2m_vin), stem = L;
+    if (e && *e) return e;
+    for (size_t i = L; i > 0; --i) {
+        char c = g_s2m_vin[i - 1];
+        if (c == '/' || c == '\\') break;
+        if (c == '.') {
+            stem = i - 1;
+            break;
+        }
+    }
+    if (!L || stem + strlen(ext) + 1 > n) return NULL;
+    memcpy(buf, g_s2m_vin, stem);
+    strcpy(buf + stem, ext);
+    return buf;
+}
+
+static void s2m_free_rows(s2m_pin_t **tab, size_t *n)
+{
+    for (size_t i = 0; i < *n; ++i) {
+        free((*tab)[i].uids);
+        free((*tab)[i].hz);
+    }
+    free(*tab);
+    *tab = NULL;
+    *n = 0;
+}
+
+/* Once per voice: a different noted VIN (SAPI switching voices) reloads. */
+/* SPFY_S2M_RULES (<name>.s2r): text phrase rules applied before the FE in
+ * s2m mode, the ATTTomMara fe_tom.c syntax so its rule files carry over:
+ *   pattern = replacement [| tail [| word,word,...]]
+ * Pattern words match case-insensitively at word starts; any whitespace run
+ * matches one space; a pattern starting with punctuation also matches right
+ * after a word. Slots (whole words): % a number, * any word, ^ one to three
+ * Capitalised words, {word} that word; $1..$4 write them back verbatim. A
+ * "<p> " prefix matches only phrase-initially. The tail is appended only when
+ * a word follows (one of the listed words, when a list is given). "\!nr" in
+ * the text stops any rule starting at the next word and is stripped. First
+ * matching rule in file order wins. AT&T's built-in FE workarounds (caps fold,
+ * number join, time colon, sentence breaks, comma pause) are not ported. */
+#define S2R_MAX_CAP 4
+
+typedef struct {
+    char *pat, *rep, *tail, *next;
+} s2r_rule_t;
+
+static s2r_rule_t *g_s2r;
+static size_t      g_s2r_n;
+static size_t      g_s2r_cap_at[S2R_MAX_CAP], g_s2r_cap_len[S2R_MAX_CAP];
+static int         g_s2r_ncap;
+
+static char *s2r_dup(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *d = (char *)malloc(n);
+    if (d) memcpy(d, s, n);
+    return d;
+}
+
+static char *s2r_trim(char *s)
+{
+    char *e;
+    while (*s && isspace((unsigned char)*s)) ++s;
+    e = s + strlen(s);
+    while (e > s && isspace((unsigned char)e[-1])) *--e = 0;
+    return s;
+}
+
+static int s2r_nieq(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; ++i)
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i]))
+            return 0;
+    return 1;
+}
+
+static void s2r_free(void)
+{
+    for (size_t i = 0; i < g_s2r_n; ++i) {
+        free(g_s2r[i].pat);
+        free(g_s2r[i].rep);
+        free(g_s2r[i].tail);
+        free(g_s2r[i].next);
+    }
+    free(g_s2r);
+    g_s2r = NULL;
+    g_s2r_n = 0;
+}
+
+static void s2r_read(const char *path)
+{
+    FILE *f = (path && *path) ? fopen(path, "rb") : NULL;
+    char line[1024];
+    size_t cap = 0;
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        char *p = s2r_trim(line), *eq, *bar, *bar2 = NULL;
+        s2r_rule_t r;
+        if (!*p || *p == '#' || *p == '@') continue;
+        eq = strstr(p, " = ");
+        if (!eq) continue;
+        *eq = 0;
+        eq += 3;
+        bar = strstr(eq, " | ");
+        if (bar) {
+            *bar = 0;
+            bar2 = strstr(bar + 3, " | ");
+            if (bar2) *bar2 = 0;
+        }
+        memset(&r, 0, sizeof r);
+        r.pat = s2r_dup(s2r_trim(p));
+        r.rep = s2r_dup(s2r_trim(eq));
+        r.tail = bar ? s2r_dup(s2r_trim(bar + 3)) : NULL;
+        if (bar2) {
+            char *w = s2r_trim(bar2 + 3);
+            size_t n = strlen(w);
+            if ((r.next = (char *)malloc(n + 3)) != NULL) {
+                r.next[0] = ',';
+                for (size_t k = 0; k < n; ++k)
+                    r.next[1 + k] = (char)tolower((unsigned char)w[k]);
+                r.next[n + 1] = ',';
+                r.next[n + 2] = 0;
+            }
+        }
+        if (!r.pat || !r.rep) {
+            free(r.pat); free(r.rep); free(r.tail); free(r.next);
+            continue;
+        }
+        if (g_s2r_n == cap) {
+            size_t nc = cap ? cap * 2 : 128;
+            s2r_rule_t *t = (s2r_rule_t *)realloc(g_s2r, nc * sizeof *t);
+            if (!t) {
+                free(r.pat); free(r.rep); free(r.tail); free(r.next);
+                break;
+            }
+            g_s2r = t;
+            cap = nc;
+        }
+        g_s2r[g_s2r_n++] = r;
+    }
+    fclose(f);
+}
+
+static int s2r_word_ch(char c)
+{
+    return isalnum((unsigned char)c) || c == '\'' || c == '-';
+}
+
+static int s2r_is_slot(const char *p0, const char *pat)
+{
+    if (pat != p0 && pat[-1] != ' ') return 0;
+    if (*pat == '{') {
+        const char *q = strchr(pat, '}');
+        return q && q > pat + 1 && (!q[1] || q[1] == ' ');
+    }
+    return (*pat == '%' || *pat == '*' || *pat == '^') && (!pat[1] || pat[1] == ' ');
+}
+
+/* fe_tom.c match_rec: end offset of a word-bounded match of pat at s + i, 0
+ * for none; slot captures from index k on. */
+static size_t s2r_match(const char *s, size_t n, size_t i, const char *p0,
+                        const char *pat, int k)
+{
+    while (*pat) {
+        if (s2r_is_slot(p0, pat)) {
+            size_t ends[3], e = i, r, plen = 1;
+            int c = 0, m;
+            if (*pat == '{') {
+                const char *q = strchr(pat, '}');
+                size_t L = (size_t)(q - pat - 1);
+                if (e + L > n || !s2r_nieq(s + e, pat + 1, L)
+                        || (e + L < n && s2r_word_ch(s[e + L])))
+                    return 0;
+                ends[c++] = e + L;
+                plen = L + 2;
+            } else if (*pat == '%') {
+                if (e >= n || !isdigit((unsigned char)s[e])) return 0;
+                while (e < n && (isdigit((unsigned char)s[e])
+                                 || (strchr(".,:-", s[e]) && e + 1 < n
+                                     && isdigit((unsigned char)s[e + 1]))))
+                    ++e;
+                ends[c++] = e;
+            } else if (*pat == '*') {
+                while (e < n && s2r_word_ch(s[e])) ++e;
+                if (e == i) return 0;
+                ends[c++] = e;
+            } else {
+                while (c < 3) {
+                    size_t j = e;
+                    if (c) {
+                        if (j >= n || s[j] != ' ') break;
+                        while (j < n && s[j] == ' ') ++j;
+                    }
+                    if (j >= n || !isupper((unsigned char)s[j])) break;
+                    while (j < n && s2r_word_ch(s[j])) ++j;
+                    ends[c++] = e = j;
+                }
+            }
+            for (m = c - 1; m >= 0; --m) {
+                if (k < S2R_MAX_CAP) {
+                    g_s2r_cap_at[k] = i;
+                    g_s2r_cap_len[k] = ends[m] - i;
+                }
+                r = s2r_match(s, n, ends[m], p0, pat + plen, k + 1);
+                if (r) {
+                    if (k < S2R_MAX_CAP && g_s2r_ncap < k + 1) g_s2r_ncap = k + 1;
+                    return r;
+                }
+            }
+            return 0;
+        }
+        if (*pat == ' ') {
+            if (i >= n || !isspace((unsigned char)s[i])) return 0;
+            while (i < n && isspace((unsigned char)s[i])) ++i;
+            ++pat;
+            continue;
+        }
+        if (i >= n || tolower((unsigned char)s[i]) != tolower((unsigned char)*pat))
+            return 0;
+        ++i;
+        ++pat;
+    }
+    if (i < n && isalnum((unsigned char)s[i])) return 0;
+    return i;
+}
+
+static int s2r_word_follows(const char *s, size_t n, const char *list)
+{
+    char w[64];
+    size_t i = 0, k = 0;
+    while (i < n && isspace((unsigned char)s[i])) ++i;
+    if (i >= n || !isalnum((unsigned char)s[i])) return 0;
+    if (!list) return 1;
+    w[k++] = ',';
+    while (i < n && isalnum((unsigned char)s[i]) && k < sizeof w - 2)
+        w[k++] = (char)tolower((unsigned char)s[i++]);
+    w[k++] = ',';
+    w[k] = 0;
+    return strstr(list, w) != NULL;
+}
+
+static int s2r_phrase_initial(const char *s, size_t i)
+{
+    while (i > 0 && isspace((unsigned char)s[i - 1])) --i;
+    return i == 0 || strchr(".,;:!?(\"", s[i - 1]) != NULL;
+}
+
+/* The rewritten text (malloc'd), or NULL when no rule fired. */
+static char *s2r_apply(const char *s)
+{
+    size_t n = strlen(s), cap = n * 2 + 256, o = 0, i = 0;
+    int changed = 0, norule = 0;
+    char *buf;
+    if (!g_s2r_n || (buf = (char *)malloc(cap)) == NULL) return NULL;
+    while (i < n) {
+        int hit = 0;
+        if (s[i] == '\\' && i + 4 <= n && strncmp(s + i, "\\!nr", 4) == 0
+                && (i + 4 == n || s[i + 4] == ' ' || s[i + 4] == ',')) {
+            i += 4;
+            while (i < n && s[i] == ' ') ++i;
+            norule = changed = 1;
+            continue;
+        }
+        if (norule && (s[i] == ',' || isalnum((unsigned char)s[i]))) {
+            norule = 0;
+            if (s[i] == ',') {
+                while (o > 0 && buf[o - 1] == ' ') --o;
+                if (o + 2 > cap) {
+                    char *nb = (char *)realloc(buf, cap *= 2);
+                    if (!nb) { free(buf); return NULL; }
+                    buf = nb;
+                }
+                buf[o++] = s[i++];
+                continue;
+            }
+            while (i < n && isalnum((unsigned char)s[i])) {
+                if (o + 2 > cap) {
+                    char *nb = (char *)realloc(buf, cap *= 2);
+                    if (!nb) { free(buf); return NULL; }
+                    buf = nb;
+                }
+                buf[o++] = s[i++];
+            }
+            continue;
+        }
+        {
+            int wstart = i == 0 || !isalnum((unsigned char)s[i - 1]);
+            for (size_t r = 0; r < g_s2r_n; ++r) {
+                const s2r_rule_t *ru = &g_s2r[r];
+                const char *pat = ru->pat, *tail, *rep;
+                size_t m, need;
+                if (!wstart && (isalnum((unsigned char)pat[0]) || s2r_is_slot(pat, pat)))
+                    continue;
+                if (strncmp(pat, "<p> ", 4) == 0) {
+                    if (!s2r_phrase_initial(s, i)) continue;
+                    pat += 4;
+                }
+                g_s2r_ncap = 0;
+                m = s2r_match(s + i, n - i, 0, pat, pat, 0);
+                if (!m) continue;
+                tail = (ru->tail && s2r_word_follows(s + i + m, n - i - m, ru->next))
+                       ? ru->tail : NULL;
+                need = strlen(ru->rep) + m * S2R_MAX_CAP + (tail ? strlen(tail) + 1 : 0);
+                if (o + need + (n - i) + 2 > cap) {
+                    char *nb;
+                    cap = (o + need + (n - i)) * 2 + 256;
+                    if ((nb = (char *)realloc(buf, cap)) == NULL) { free(buf); return NULL; }
+                    buf = nb;
+                }
+                for (rep = ru->rep; *rep;) {
+                    if (rep[0] == '$' && rep[1] >= '1' && rep[1] <= '0' + S2R_MAX_CAP
+                            && rep[1] - '1' < g_s2r_ncap) {
+                        int c = rep[1] - '1';
+                        memcpy(buf + o, s + i + g_s2r_cap_at[c], g_s2r_cap_len[c]);
+                        o += g_s2r_cap_len[c];
+                        rep += 2;
+                        continue;
+                    }
+                    buf[o++] = *rep++;
+                }
+                if (tail) {
+                    buf[o++] = ' ';
+                    memcpy(buf + o, tail, strlen(tail));
+                    o += strlen(tail);
+                }
+                i += m;
+                hit = changed = 1;
+                break;
+            }
+        }
+        if (!hit) {
+            if (o + 2 > cap) {
+                char *nb = (char *)realloc(buf, cap *= 2);
+                if (!nb) { free(buf); return NULL; }
+                buf = nb;
+            }
+            buf[o++] = s[i++];
+        }
+    }
+    if (!changed) {
+        free(buf);
+        return NULL;
+    }
+    buf[o] = 0;
+    return buf;
+}
+
+static void s2m_load(void)
+{
+    static int loaded = 0;
+    static char loaded_for[sizeof g_s2m_vin];
+    char p[600];
+    if (loaded && strcmp(loaded_for, g_s2m_vin) == 0) return;
+    if (loaded) {
+        s2m_free_rows(&g_s2m, &g_s2m_n);
+        s2m_free_rows(&g_s2m_pr, &g_s2m_pr_n);
+        s2m_st_free();
+        s2m_ap_free();
+        s2r_free();
+    }
+    loaded = 1;
+    snprintf(loaded_for, sizeof loaded_for, "%s", g_s2m_vin);
+    s2m_read(spfy_env("SPFY_S2M_PINS"), 0, &g_s2m, &g_s2m_n);
+    s2m_read(spfy_env("SPFY_S2M_PROSODY"), 1, &g_s2m_pr, &g_s2m_pr_n);
+    s2m_st_read(spfy_env("SPFY_S2M_STEER"));
+    s2m_ap_read(spfy_env("SPFY_S2M_APAT"));
+    s2r_read(s2m_table("SPFY_S2M_RULES", ".s2r", p, sizeof p));
+}
+
+static void s2m_lc(char *dst, const char *src, const char *edge)
+{
+    size_t i = 0;
+    if (!src || strcmp(src, "_NULL_") == 0) src = edge;
+    for (; src[i] && i < 63; ++i)
+        dst[i] = (char)tolower((unsigned char)src[i]);
+    dst[i] = 0;
+}
+
+/* Score of a row's next-word field against the word's real next (`nx`):
+ * -1 no match. A phrase-last word's nx is "$" plus the phrase terminator
+ * ("$." sentence-final, "$," comma-final; plain "$" when the FE gave none).
+ * Row "$" matches any phrase end (1); row "$." / "$," only that kind, and
+ * outranks a previous-word match (AT&T's final-word table carried the
+ * boundary tone and always won for the last word). */
+/* "next@X" / "next@@X" (X = '.', ',', '?', '!'): the phrase the FE ends with X
+ * ends one / two words after this one (one '@' per word to the phrase end), so
+ * "daylight central time@." is the sentence-final "... Daylight Time." only,
+ * not "... Daylight Time for ..." or "... Daylight Time, a ..."; outranks the
+ * same row without the qualifier. */
+static char     g_s2m_term;
+static uint32_t g_s2m_rem;
+
+static int s2m_next_sc(const char *row, const char *nx)
+{
+    char base[64];
+    const char *at = strchr(row, '@');
+    int bonus = 0;
+    if (at) {
+        size_t L = (size_t)(at - row);
+        uint32_t k = 0;
+        while (at[k] == '@') ++k;
+        if (!g_s2m_term || at[k] != g_s2m_term || g_s2m_rem != k || L >= sizeof base) return -1;
+        memcpy(base, row, L);
+        base[L] = 0;
+        row = base;
+        bonus = 1;
+    }
+    if (strcmp(row, "*") == 0) return bonus;
+    if (row[0] == '$' && nx[0] == '$') {
+        if (!row[1]) return 1 + bonus;
+        return strcmp(row, nx) == 0 ? 4 + bonus : -1;
+    }
+    return strcmp(row, nx) == 0 ? 1 + bonus : -1;
+}
+
+/* Most specific row for a word of `cnt` half-phones in context. */
+static const s2m_pin_t *s2m_match(const s2m_pin_t *tab, size_t n,
+                                  uint32_t cnt, const char *w,
+                                  const char *pv, const char *nx)
+{
+    const s2m_pin_t *best = NULL;
+    int best_sc = -1;
+    for (size_t r = 0; r < n; ++r) {
+        const s2m_pin_t *e = &tab[r];
+        int sc = 0, ns;
+        if (e->n != cnt || strcmp(e->word, w) != 0) continue;
+        if (strcmp(e->prev, "*") != 0) {
+            if (strcmp(e->prev, pv) != 0) continue;
+            sc += 2;
+        }
+        if ((ns = s2m_next_sc(e->next, nx)) < 0) continue;
+        sc += ns;
+        if (sc > best_sc) {
+            best = e;
+            best_sc = sc;
+        }
+    }
+    return best;
+}
+
+/* The word whose half-phones start at `a`: returns its end, and its lowercased
+ * text with phrase-local neighbours ('^' / '$' at the edges). w[0] == 0 when
+ * the half-phones belong to no named word. */
+static uint32_t s2m_word_at(uint32_t a, uint32_t n_hp,
+                            const uint32_t *hp_word_idx,
+                            const spfy_slot_tree_t *tree,
+                            const spfy_fe_utt_t *fu,
+                            char *w, char *pv, char *nx)
+{
+    uint32_t b, wp = hp_word_idx[a];
+    for (b = a + 1; b < n_hp && hp_word_idx[b] == wp; ++b)
+        ;
+    w[0] = 0;
+    if (wp >= tree->n_slots) return b;
+    uint32_t wi = UINT32_MAX;
+    for (uint32_t k = 0; k < fu->n_words; ++k)
+        if (fu->word_shareds[k] == tree->slots[wp].fe_shared) {
+            wi = k;
+            break;
+        }
+    if (wi == UINT32_MAX || !fu->word_names[wi]
+            || strcmp(fu->word_names[wi], "_NULL_") == 0)
+        return b;
+    s2m_lc(w, fu->word_names[wi], "");
+    s2m_lc(pv, wi > 0 ? fu->word_names[wi - 1] : NULL, "^");
+    s2m_lc(nx, wi + 1 < fu->n_words ? fu->word_names[wi + 1] : NULL, "$");
+    g_s2m_term = (fu->phrase_term && !isspace((unsigned char)fu->phrase_term)) ? fu->phrase_term : 0;
+    g_s2m_rem = fu->n_words - 1 - wi;
+    for (uint32_t k = wi + 1; k < fu->n_words; ++k)
+        if (!fu->word_names[k] || strcmp(fu->word_names[k], "_NULL_") == 0) --g_s2m_rem;
+    if (nx[0] == '$' && !nx[1] && g_s2m_term) {
+        nx[1] = fu->phrase_term;
+        nx[2] = 0;
+    }
+    return b;
+}
+
+/* The current phrase's pins, one per half-phone (UINT32_MAX = none), and its
+ * prosody rows (g_s2m_rate / g_s2m_hz). */
+static void s2m_phrase(uint32_t phrase, uint32_t n_hp,
+                       const uint32_t *hp_word_idx,
+                       const spfy_slot_tree_t *tree, const spfy_fe_utt_t *fu)
+{
+    g_s2m_phrase = UINT32_MAX;
+    g_s2m_pr_phrase = UINT32_MAX;
+    g_s2m_st_phrase = UINT32_MAX;
+    if (!s2m_tables_on() || !n_hp) return;
+    s2m_load();
+    uint32_t *hp = NULL;
+    int pr = 0, pr_any = 0, st_any = 0;
+    if (g_s2m_st_n) {
+        const s2m_steer_t **sh = (const s2m_steer_t **)realloc(
+            (void *)g_s2m_st_hp, n_hp * sizeof *sh);
+        if (sh) {
+            g_s2m_st_hp = sh;
+            g_s2m_st_hp_n = n_hp;
+            for (uint32_t a = 0, b; a < n_hp; a = b) {
+                char w[64], pv[64], nx[64];
+                const s2m_steer_t *best = NULL;
+                int best_sc = -1;
+                b = s2m_word_at(a, n_hp, hp_word_idx, tree, fu, w, pv, nx);
+                for (size_t r = 0; w[0] && r < g_s2m_st_n; ++r) {
+                    const s2m_steer_t *e = &g_s2m_st[r];
+                    int sc = 0, ns;
+                    if (strcmp(e->word, w) != 0) continue;
+                    if (strcmp(e->prev, "*") != 0) {
+                        if (strcmp(e->prev, pv) != 0) continue;
+                        sc += 2;
+                    }
+                    if ((ns = s2m_next_sc(e->next, nx)) < 0) continue;
+                    sc += ns;
+                    if (sc > best_sc) {
+                        best = e;
+                        best_sc = sc;
+                    }
+                }
+                for (uint32_t k = a; k < b; ++k) sh[k] = best;
+                if (best) st_any = 1;
+            }
+            if (st_any) g_s2m_st_phrase = phrase;
+        }
+    }
+    if (g_s2m_n) {
+        hp = (uint32_t *)realloc(g_s2m_hp, n_hp * sizeof *hp);
+        if (hp) {
+            g_s2m_hp = hp;
+            g_s2m_hp_n = n_hp;
+            for (uint32_t i = 0; i < n_hp; ++i) hp[i] = UINT32_MAX;
+        }
+    }
+    if (g_s2m_pr_n) {
+        float *rt = (float *)realloc(g_s2m_rate, n_hp * sizeof *rt);
+        if (rt) g_s2m_rate = rt;
+        float *hz = (float *)realloc(g_s2m_hz, n_hp * sizeof *hz);
+        if (hz) g_s2m_hz = hz;
+        if (rt && hz) {
+            pr = 1;
+            g_s2m_pr_hp_n = n_hp;
+            memset(rt, 0, n_hp * sizeof *rt);
+            memset(hz, 0, n_hp * sizeof *hz);
+        }
+    }
+    if (!hp && !pr) return;
+    for (uint32_t a = 0, b; a < n_hp; a = b) {
+        char w[64], pv[64], nx[64];
+        b = s2m_word_at(a, n_hp, hp_word_idx, tree, fu, w, pv, nx);
+        if (!w[0]) continue;
+        const s2m_pin_t *best;
+        if (hp && (best = s2m_match(g_s2m, g_s2m_n, b - a, w, pv, nx)) != NULL)
+            for (uint32_t k = 0; k < b - a; ++k) hp[a + k] = best->uids[k];
+        if (spfy_env("SPFY_S2M_CTX")) {
+            const s2m_pin_t *m = hp ? s2m_match(g_s2m, g_s2m_n, b - a, w, pv, nx) : NULL;
+            fprintf(stderr, "[s2m-ctx] %s %s %s %u%s%s %s %s\n", w, pv, nx, b - a,
+                    m ? " row " : "", m ? m->word : "", m ? m->prev : "", m ? m->next : "");
+        }
+        if (pr && (best = s2m_match(g_s2m_pr, g_s2m_pr_n, b - a, w, pv,
+                                    nx)) != NULL) {
+            int act = (best->rate != 1.0f);
+            for (uint32_t k = 0; k < b - a; ++k)
+                if (best->hz[k] > 0.0f) act = 1;
+            if (!act) continue;
+            for (uint32_t k = 0; k < b - a; ++k) {
+                g_s2m_rate[a + k] = best->rate;
+                g_s2m_hz[a + k] = best->hz[k];
+            }
+            pr_any = 1;
+        }
+    }
+    if (hp) g_s2m_phrase = phrase;
+    if (pr_any) g_s2m_pr_phrase = phrase;
+}
+
+static int s2m_pr_cov(uint32_t phrase, uint32_t hp)
+{
+    return phrase == g_s2m_pr_phrase && hp < g_s2m_pr_hp_n
+        && g_s2m_rate[hp] > 0.0f;
+}
+
+/* A uid+1 run must not cross a covered word's edge. */
+static int s2m_pr_cut(uint32_t phrase, const uint32_t *hp_word_idx,
+                      uint32_t a, uint32_t b)
+{
+    return (s2m_pr_cov(phrase, a) || s2m_pr_cov(phrase, b))
+        && hp_word_idx[a] != hp_word_idx[b];
+}
+
+static const spfy_pmarks_t *s2m_marks(uint32_t rate)
+{
+    static spfy_pmarks_t m;
+    static char have[512];
+    static int warned = 0;
+    char stem[512];
+    const char *pm = spfy_env("SPFY_PROSODY_PM");
+    stem[0] = 0;
+    if (pm && *pm)
+        snprintf(stem, sizeof stem, "%s", pm);
+    else if (g_s4_vdb[0])
+        (void)spfy_pmarks_stem_for_vdb(g_s4_vdb, stem, sizeof stem);
+    if (m.data && m.rate == rate && strcmp(stem, have) == 0) return &m;
+    spfy_pmarks_free(&m);
+    have[0] = 0;
+    if (!stem[0] || spfy_pmarks_load(stem, &m) != SPFY_OK
+            || spfy_pmarks_set_rate(&m, rate) != SPFY_OK) {
+        spfy_pmarks_free(&m);
+        if (!warned) {
+            warned = 1;
+            spfy_log_warn("s2m: no pitch marks at '%s'; prosody pitch "
+                          "targets ignored", stem);
+        }
+        return NULL;
+    }
+    snprintf(have, sizeof have, "%s", stem);
+    return &m;
+}
+
+/* Pitch targets for one push of half-phones [s0, s0+run_n), all from one
+ * covered word. NULL when none of them carries a target. */
+static const s2m_warp_t *s2m_warp_prep(const spfy_voice_t *v, uint32_t phrase,
+                                       const uint32_t (*ctx)[5],
+                                       const uint32_t *hp_to_post,
+                                       const uint32_t *path_uids,
+                                       uint32_t s0, uint32_t run_n,
+                                       s2m_warp_t *sw)
+{
+    spfy_unit_record_t r0, rk;
+    uint32_t sps = v->vdb.sample_rate / 1000u;
+    int any = 0;
+    if (run_n > S2M_RUN_MAX
+        || spfy_unit_record_get(&v->units, path_uids[s0], &r0) != SPFY_OK)
+        return NULL;
+    sw->n = run_n;
+    sw->stretch = 1.0f;
+    for (uint32_t k = 0; k < run_n; ++k) {
+        uint32_t s = s0 + k;
+        if (spfy_unit_record_get(&v->units, path_uids[s], &rk) != SPFY_OK
+            || rk.local_pos < r0.local_pos)
+            return NULL;
+        sw->uid[k] = path_uids[s];
+        sw->off[k] = ((uint32_t)rk.local_pos - (uint32_t)r0.local_pos) * sps;
+        sw->hz[k] = (s2m_pr_cov(phrase, s)
+                     && !ctx_is_silence(v, ctx[hp_to_post[s]][2]))
+                  ? g_s2m_hz[s] : 0.0f;
+        if (sw->hz[k] > 0.0f) any = 1;
+    }
+    if (!any || (sw->marks = s2m_marks(v->vdb.sample_rate)) == NULL)
+        return NULL;
+    return sw;
+}
+
+/* Rate for one push of a covered word, as a WSOLA unit plan. The word's
+ * factor is spread over its non-plosive units, since WSOLA passes a stretched
+ * stop through at natural length. `plan` may already hold the \!rp plan
+ * (plan_n > 0); it is then scaled rather than rebuilt. Returns the plan
+ * length, 0 for none. With `stretch`, no plan is written: the push's overall
+ * factor (stops held at 1) goes there instead, for s2m_apply. */
+static size_t s2m_plan(const spfy_voice_t *v, uint32_t phrase,
+                       const uint32_t (*ctx)[5], const uint32_t *hp_to_post,
+                       const uint32_t *path_uids, const uint32_t *hp_word_idx,
+                       uint32_t n_slots, uint32_t s0, uint32_t run_n,
+                       spfy_wsola_unit_t *plan, size_t plan_n, size_t cap,
+                       float *stretch)
+{
+    float rate = g_s2m_rate[s0];
+    double p_nat = 0.0, p_out = 0.0;
+    if (rate == 1.0f || run_n > cap || (plan_n && plan_n != run_n)) return plan_n;
+    uint32_t a = s0, b = s0 + run_n;
+    while (a > 0 && hp_word_idx[a - 1] == hp_word_idx[s0]
+           && s2m_pr_cov(phrase, a - 1))
+        --a;
+    while (b < n_slots && hp_word_idx[b] == hp_word_idx[s0]
+           && s2m_pr_cov(phrase, b))
+        ++b;
+    double tot = 0.0, plo = 0.0;
+    for (uint32_t k = a; k < b; ++k) {
+        spfy_unit_record_t rk;
+        if (spfy_unit_record_get(&v->units, path_uids[k], &rk) != SPFY_OK)
+            continue;
+        int32_t nat = plan_nat_ms(v, path_uids, k, b, &rk);
+        if (nat <= 0) continue;
+        uint32_t ph = ctx[hp_to_post[k]][2] >> 1;
+        const char *lab = (v->phone_order.phone_names
+                           && ph < v->phone_order.n_phones)
+                        ? v->phone_order.phone_names[ph] : NULL;
+        tot += nat;
+        if (spfy_wsola_label_is_plosive(lab)) plo += nat;
+    }
+    float eff = rate;
+    if (rate > 1.0f && tot > plo)
+        eff = (float)(((double)rate * tot - plo) / (tot - plo));
+    for (uint32_t k = s0; k < s0 + run_n; ++k) {
+        spfy_unit_record_t rk;
+        uint32_t i = k - s0;
+        uint32_t ph = ctx[hp_to_post[k]][2] >> 1;
+        const char *lab = (v->phone_order.phone_names
+                           && ph < v->phone_order.n_phones)
+                        ? v->phone_order.phone_names[ph] : NULL;
+        int plosive = spfy_wsola_label_is_plosive(lab);
+        float f = plosive ? rate : eff;
+        if (plan_n && !stretch) {
+            plan[i].tgt_ms *= f;
+            continue;
+        }
+        if (spfy_unit_record_get(&v->units, path_uids[k], &rk) != SPFY_OK)
+            return 0;
+        int32_t nat = plan_nat_ms(v, path_uids, k, s0 + run_n, &rk);
+        if (nat == 0) return 0;
+        if (stretch) {
+            p_nat += (double)nat;
+            p_out += (double)nat * ((plosive && rate > 1.0f) ? 1.0 : (double)f);
+            continue;
+        }
+        plan[i].nat_ms = nat;
+        plan[i].tgt_ms = (float)nat * f;
+        plan[i].plosive = (uint8_t)plosive;
+    }
+    if (stretch) {
+        if (!(p_nat > 0.0)) return 0;
+        *stretch = (float)(p_out / p_nat);
+    }
+    return run_n;
+}
+
+/* SPFY_S2M_APAT: 2.1.5's own recorded audio laid over part of a word in one
+ * word context -- psola_hook.c's audio patches, same APT1 file. "APT1", u32
+ * count; per patch prev/word/next char[32], first/last half-phone char[8]
+ * (AT&T names, phone + 1/2 for the half), i32 slack ms, i32 xf ms, i32 n,
+ * int16 pcm[n] at 16 kHz. By default it is laid over in place from `slack`
+ * before the first covered half, raised-cosine crossfaded over `xf` at each
+ * end: the hook's exact behaviour (user pick 2026-11-02), which runs on into
+ * the next word when our covered stretch is shorter than 2.1.5's.
+ * SPFY_S2M_APAT_OVERLAY=0 splices instead: the patch replaces `slack` before
+ * the first covered half to `slack` past the last (the span the builder cut
+ * it to) and what follows moves by the length difference. Applied to the held
+ * sink after the last flush. */
+#define S2M_AP_MAX 16
+#define S2M_PI     3.14159265358979323846
+typedef struct {
+    char     prev[32], word[32], next[32], first[8], last[8];
+    int32_t  slack, xf, n;
+    int16_t *pcm;
+    int16_t *pcm8;                  /* 8 kHz copy, built on first use */
+    int32_t  n8;
+} s2m_apat_t;
+
+typedef struct {
+    uint32_t phrase, pat, a, b;     /* covered half-phones [a, b) */
+    uint32_t cs, ce;                /* output start of half a, of half b */
+    int      have_cs, have_ce;
+} s2m_ap_use_t;
+
+static s2m_apat_t   g_s2m_ap[S2M_AP_MAX];
+static int          g_s2m_ap_n;
+static s2m_ap_use_t g_s2m_ap_use[S2M_AP_MAX];
+static int          g_s2m_ap_use_n;
+
+static int32_t s2m_le32(const uint8_t *p)
+{
+    return (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8)
+                     | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
+}
+
+static void s2m_ap_read(const char *path)
+{
+    FILE *f = (path && *path) ? fopen(path, "rb") : NULL;
+    uint8_t hd[8], rec[124];
+    if (!f) return;
+    if (fread(hd, 1, 8, f) != 8 || memcmp(hd, "APT1", 4) != 0) {
+        spfy_log_warn("s2m: '%s' is not an APT1 patch file", path);
+        fclose(f);
         return;
     }
+    uint32_t cnt = (uint32_t)s2m_le32(hd + 4);
+    for (uint32_t i = 0; i < cnt && g_s2m_ap_n < S2M_AP_MAX; ++i) {
+        s2m_apat_t *p = &g_s2m_ap[g_s2m_ap_n];
+        memset(p, 0, sizeof *p);
+        if (fread(rec, 1, sizeof rec, f) != sizeof rec) break;
+        memcpy(p->prev, rec, 31);
+        memcpy(p->word, rec + 32, 31);
+        memcpy(p->next, rec + 64, 31);
+        memcpy(p->first, rec + 96, 7);
+        memcpy(p->last, rec + 104, 7);
+        for (char *c = p->prev; *c; ++c) *c = (char)tolower((unsigned char)*c);
+        for (char *c = p->word; *c; ++c) *c = (char)tolower((unsigned char)*c);
+        for (char *c = p->next; *c; ++c) *c = (char)tolower((unsigned char)*c);
+        p->slack = s2m_le32(rec + 112);
+        p->xf = s2m_le32(rec + 116);
+        p->n = s2m_le32(rec + 120);
+        if (p->n <= 0 || p->n > 16000 * 5 || p->slack < 0 || p->xf < 0) break;
+        uint8_t *raw = (uint8_t *)malloc((size_t)p->n * 2u);
+        p->pcm = (int16_t *)malloc((size_t)p->n * sizeof *p->pcm);
+        if (!raw || !p->pcm || fread(raw, 2, (size_t)p->n, f) != (size_t)p->n) {
+            free(raw);
+            free(p->pcm);
+            p->pcm = NULL;
+            break;
+        }
+        for (int32_t k = 0; k < p->n; ++k)
+            p->pcm[k] = (int16_t)((uint16_t)raw[2 * k]
+                                  | ((uint16_t)raw[2 * k + 1] << 8));
+        free(raw);
+        ++g_s2m_ap_n;
+    }
+    fclose(f);
+}
+
+static void s2m_ap_free(void)
+{
+    for (int p = 0; p < g_s2m_ap_n; ++p) {
+        free(g_s2m_ap[p].pcm);
+        free(g_s2m_ap[p].pcm8);
+    }
+    memset(g_s2m_ap, 0, sizeof g_s2m_ap);
+    g_s2m_ap_n = 0;
+    g_s2m_ap_use_n = 0;
+}
+
+/* Hold the sink when a patch's word occurs in the text at all: the splice
+ * happens after the render, so nothing may reach the file or callback first. */
+static void s2m_ap_begin(spfy_wav_writer_t *sink, const char *text)
+{
+    g_s2m_ap_use_n = 0;
+    if (!sink || !text || !s2m_tables_on()) return;
+    s2m_load();
+    for (int p = 0; p < g_s2m_ap_n; ++p) {
+        size_t wl = strlen(g_s2m_ap[p].word);
+        if (!wl) continue;
+        for (const char *t = text; *t; ++t) {
+            size_t k = 0;
+            while (k < wl && t[k]
+                   && tolower((unsigned char)t[k]) == g_s2m_ap[p].word[k])
+                ++k;
+            if (k == wl) {
+                spfy_wav_hold(sink);
+                return;
+            }
+        }
+    }
+}
+
+/* Does half-phone s carry the AT&T half name (`aa1` = first half of aa)?
+ * any_half ignores the digit. */
+static int s2m_ap_is(const spfy_voice_t *v, const uint32_t (*ctx)[5],
+                     const uint32_t *hp_to_post, uint32_t s,
+                     const char *name, int any_half)
+{
+    size_t L = strlen(name);
+    int half = 0;
+    if (L > 1 && (name[L - 1] == '1' || name[L - 1] == '2')) {
+        half = name[L - 1] - '0';
+        --L;
+    }
+    uint32_t c2 = ctx[hp_to_post[s]][2], ph = c2 >> 1;
+    if (!v->phone_order.phone_names || ph >= v->phone_order.n_phones)
+        return 0;
+    const char *pn = v->phone_order.phone_names[ph];
+    if (strlen(pn) != L) return 0;
+    for (size_t i = 0; i < L; ++i)
+        if (tolower((unsigned char)pn[i]) != tolower((unsigned char)name[i]))
+            return 0;
+    return any_half || !half || (int)(c2 & 1u) == half - 1;
+}
+
+static void s2m_ap_phrase(uint32_t phrase, uint32_t n_hp,
+                          const uint32_t *hp_word_idx,
+                          const spfy_slot_tree_t *tree, const spfy_fe_utt_t *fu,
+                          const spfy_voice_t *v, const uint32_t (*ctx)[5],
+                          const uint32_t *hp_to_post)
+{
+    if (!s2m_tables_on() || !n_hp) return;
+    s2m_load();
+    if (!g_s2m_ap_n) return;
+    for (uint32_t a = 0, b; a < n_hp; a = b) {
+        char w[64], pv[64], nx[64];
+        b = s2m_word_at(a, n_hp, hp_word_idx, tree, fu, w, pv, nx);
+        if (!w[0]) continue;
+        for (int p = 0; p < g_s2m_ap_n; ++p) {
+            const s2m_apat_t *ap = &g_s2m_ap[p];
+            if (strcmp(ap->word, w) != 0
+                || (strcmp(ap->prev, "*") != 0 && strcmp(ap->prev, pv) != 0)
+                || (strcmp(ap->next, "*") != 0 && strcmp(ap->next, nx) != 0))
+                continue;
+            if (spfy_env("SPFY_S2M_APAT_DUMP")) {
+                fprintf(stderr, "s2m: patch '%s' context matched, halves", w);
+                for (uint32_t k = a; k < b; ++k) {
+                    uint32_t c2 = ctx[hp_to_post[k]][2];
+                    fprintf(stderr, " %u:%s%u", k,
+                            (v->phone_order.phone_names
+                             && (c2 >> 1) < v->phone_order.n_phones)
+                            ? v->phone_order.phone_names[c2 >> 1] : "?",
+                            (c2 & 1u) + 1u);
+                }
+                fputc('\n', stderr);
+            }
+            uint32_t first = UINT32_MAX, last = UINT32_MAX;
+            for (uint32_t k = a; k < b; ++k) {
+                if (first == UINT32_MAX
+                    && s2m_ap_is(v, ctx, hp_to_post, k, ap->first, 0))
+                    first = k;
+                if (first != UINT32_MAX
+                    && s2m_ap_is(v, ctx, hp_to_post, k, ap->last, 0))
+                    last = k;
+            }
+            if (first == UINT32_MAX || last == UINT32_MAX) {
+                first = last = UINT32_MAX;
+                for (uint32_t k = a; k < b; ++k)
+                    if (s2m_ap_is(v, ctx, hp_to_post, k, ap->first, 1)
+                        && (first == UINT32_MAX
+                            || !s2m_ap_is(v, ctx, hp_to_post, first,
+                                          ap->first, 0)))
+                        first = k;
+                for (uint32_t k = b; k > a && first != UINT32_MAX; --k)
+                    if (!ctx_is_silence(v, ctx[hp_to_post[k - 1]][2])) {
+                        last = k - 1;
+                        break;
+                    }
+                if (first == UINT32_MAX || last < first) {
+                    spfy_log_warn("s2m: patch '%s' matched but its halves %s..%s "
+                                  "are not in the word; skipped", ap->word,
+                                  ap->first, ap->last);
+                    continue;
+                }
+            }
+            if (g_s2m_ap_use_n < S2M_AP_MAX) {
+                s2m_ap_use_t *u = &g_s2m_ap_use[g_s2m_ap_use_n++];
+                memset(u, 0, sizeof *u);
+                u->phrase = phrase;
+                u->pat = (uint32_t)p;
+                u->a = first;
+                u->b = last + 1u;
+            }
+            break;
+        }
+    }
+}
+
+/* Output positions of the covered stretch's edges, from the push that plays
+ * half-phones [s0, s0+run_n) starting at sink sample out0. */
+static void s2m_ap_note(const spfy_voice_t *v, uint32_t phrase,
+                        const uint32_t *path_uids, uint32_t s0,
+                        uint32_t run_n, uint32_t out0)
+{
+    spfy_unit_record_t r0, rk;
+    uint32_t sps = v->vdb.sample_rate / 1000u;
+    if (!g_s2m_ap_use_n
+        || spfy_unit_record_get(&v->units, path_uids[s0], &r0) != SPFY_OK)
+        return;
+    for (int i = 0; i < g_s2m_ap_use_n; ++i) {
+        s2m_ap_use_t *u = &g_s2m_ap_use[i];
+        if (u->phrase != phrase) continue;
+        for (uint32_t k = s0; k < s0 + run_n; ++k) {
+            if (k != u->a && k != u->b) continue;
+            uint32_t pos = out0;
+            if (k > s0
+                && spfy_unit_record_get(&v->units, path_uids[k], &rk) == SPFY_OK
+                && rk.local_pos >= r0.local_pos)
+                pos += ((uint32_t)rk.local_pos - (uint32_t)r0.local_pos) * sps;
+            if (k == u->a && !u->have_cs) {
+                u->cs = pos;
+                u->have_cs = 1;
+            }
+            if (k == u->b && !u->have_ce) {
+                u->ce = pos;
+                u->have_ce = 1;
+            }
+        }
+    }
+}
+
+/* The patch's samples at the voice's rate: 16 kHz as stored, 8 kHz through a
+ * windowed-sinc half-band decimator. */
+static const int16_t *s2m_ap_pcm(s2m_apat_t *p, uint32_t rate, int32_t *n)
+{
+    if (rate == 16000u) {
+        *n = p->n;
+        return p->pcm;
+    }
+    if (rate != 8000u) return NULL;
+    if (!p->pcm8) {
+        enum { H = 31 };
+        double h[2 * H + 1], sum = 0.0;
+        const double fc = 3700.0 / 16000.0;
+        for (int k = -H; k <= H; ++k) {
+            double s = k ? sin(2.0 * S2M_PI * fc * k) / (S2M_PI * k)
+                         : 2.0 * fc;
+            double w = 0.5 + 0.5 * cos(S2M_PI * k / (H + 1));
+            h[k + H] = s * w;
+            sum += h[k + H];
+        }
+        int32_t n8 = p->n / 2;
+        int16_t *o = (int16_t *)malloc((size_t)(n8 ? n8 : 1) * sizeof *o);
+        if (!o) return NULL;
+        for (int32_t i = 0; i < n8; ++i) {
+            double acc = 0.0;
+            for (int k = -H; k <= H; ++k) {
+                int32_t j = 2 * i + k;
+                if (j >= 0 && j < p->n) acc += h[k + H] * (double)p->pcm[j];
+            }
+            acc /= sum;
+            if (acc > 32767.0) acc = 32767.0;
+            if (acc < -32768.0) acc = -32768.0;
+            o[i] = (int16_t)lrint(acc);
+        }
+        p->pcm8 = o;
+        p->n8 = n8;
+    }
+    *n = p->n8;
+    return p->pcm8;
+}
+
+/* Splice every planned patch into the held sink, last first so earlier
+ * positions stay valid; span starts past a splice move with it. */
+static void s2m_ap_apply(spfy_wav_writer_t *sink, uint32_t rate,
+                         spfy_wav_span_t *spans, size_t n_spans)
+{
+    if (!g_s2m_ap_use_n || !sink) return;
+    if (!sink->hold || !sink->sbuf) {
+        spfy_log_warn("s2m: sink not held; audio patch skipped");
+        return;
+    }
+    const int overlay = !env_flag_off("SPFY_S2M_APAT_OVERLAY");
+    const size_t base = (size_t)sink->n_samples_written - sink->sbuf_n;
+    const uint32_t sps = rate / 1000u;
+    for (int i = g_s2m_ap_use_n - 1; i >= 0; --i) {
+        const s2m_ap_use_t *u = &g_s2m_ap_use[i];
+        s2m_apat_t *p = &g_s2m_ap[u->pat];
+        int32_t n = 0;
+        const int16_t *pcm = s2m_ap_pcm(p, rate, &n);
+        if (!pcm || !u->have_cs || !u->have_ce || u->ce < u->cs) {
+            spfy_log_warn("s2m: patch '%s' not placed (rate %u Hz)", p->word,
+                          rate);
+            continue;
+        }
+        size_t slack = (size_t)p->slack * sps, xf = (size_t)p->xf * sps;
+        if (u->cs < base + slack) continue;
+        size_t ps = u->cs - slack - base;
+        size_t pe = overlay ? ps + (size_t)n : u->ce + slack - base;
+        if (pe > sink->sbuf_n || pe <= ps || 2u * xf > (size_t)n) continue;
+        size_t nn = sink->sbuf_n - (pe - ps) + (size_t)n;
+        int16_t *nb = (int16_t *)malloc((nn ? nn : 1) * sizeof *nb);
+        if (!nb) continue;
+        const int16_t *x = sink->sbuf;
+        memcpy(nb, x, ps * sizeof *nb);
+        for (int32_t q = 0; q < n; ++q) {
+            double m = 1.0, under = 0.0;
+            if (xf && (size_t)q < xf) m = (double)q / (double)xf;
+            else if (xf && (size_t)(n - q) < xf) m = (double)(n - q) / (double)xf;
+            m = 0.5 - 0.5 * cos(S2M_PI * m);
+            if (m < 1.0) {
+                if (q < n / 2)
+                    under = (double)x[ps + (size_t)q];
+                else if (pe + (size_t)q >= ps + (size_t)n)
+                    under = (double)x[pe + (size_t)q - (size_t)n];
+            }
+            double y = under * (1.0 - m) + (double)pcm[q] * m;
+            if (y > 32767.0) y = 32767.0;
+            if (y < -32768.0) y = -32768.0;
+            nb[ps + (size_t)q] = (int16_t)y;
+        }
+        memcpy(nb + ps + (size_t)n, x + pe, (sink->sbuf_n - pe) * sizeof *nb);
+        long delta = (long)n - (long)(pe - ps);
+        for (size_t k = 0; k < n_spans; ++k)
+            if (spans[k].start > ps + base)
+                spans[k].start = (uint32_t)((long)spans[k].start + delta);
+        free(sink->sbuf);
+        sink->sbuf = nb;
+        sink->sbuf_n = nn;
+        sink->sbuf_cap = nn;
+        sink->n_samples_written = (uint32_t)((long)sink->n_samples_written
+                                             + delta);
+        if (synth_is_verbose() || spfy_env("SPFY_S2M_APAT_DUMP"))
+            fprintf(stderr, "s2m: patch '%s' at %zu..%zu (+%zu), halves "
+                    "%u..%u, %s, %+ld samples\n", p->word, ps + base,
+                    pe + base, (size_t)n, u->a, u->b - 1u,
+                    overlay ? "overlay" : "splice", delta);
+    }
+    g_s2m_ap_use_n = 0;
+}
+
+/* ---- the learned Speechify 2.1.5 selector ----
+ * (usel/s215.c; model file from reveng/s215/s215_pack.py). The model is
+ * SPFY_S215_MODEL=<file.s215> when set, else <name>.s215 beside the VIN while
+ * Speechify 2 mode is on. A voice without one says so once and is spoken by
+ * the 3.0.5 selector. Neither set: the default path is untouched.
+ *
+ * Two passes over the utterance. The first is the stock search, sent to a
+ * sink that discards audio, with s215_note_slot() recording the duration and
+ * pitch targets the engine's own trees give each half-phone: the selector
+ * takes those as inputs. Then the selector picks a unit for every half-phone
+ * from the front end's tagged output, and the second (real) pass plays those
+ * picks through pin_lookup(), exactly as SPFY_PIN_FILE would. */
+typedef struct { uint32_t phrase, hp; float tg[5]; } s215_row_t;
+static int         g_s215_collect;
+static int         g_s215_busy;
+static s215_row_t *g_s215_rows;
+static size_t      g_s215_rows_n, g_s215_rows_cap;
+static uint32_t   *g_s215_pin;
+static size_t      g_s215_pin_n, g_s215_pin_cap;
+
+/* The selector's models were trained on these four numbers as the cost dump
+ * (SPFY_HP_COMP_DUMP) prints them: 4 and 6 decimals, -1 / 0 when a tree gave
+ * nothing. They are rounded the same way here so the inputs are the same. */
+static float s215_as_dumped(double v, int decimals)
+{
+    char b[64];
+    snprintf(b, sizeof b, "%.*f", decimals, v);
+    return (float)strtod(b, NULL);
+}
+
+static void s215_note_slot(uint32_t phrase, uint32_t hp, uint32_t pool_n,
+                           const spfy_anchor_cart_t *cart)
+{
+    if (g_s215_rows_n == g_s215_rows_cap) {
+        size_t cap = g_s215_rows_cap ? g_s215_rows_cap * 2u : 1024u;
+        s215_row_t *t = (s215_row_t *)realloc(g_s215_rows, cap * sizeof *t);
+        if (!t) return;
+        g_s215_rows = t;
+        g_s215_rows_cap = cap;
+    }
+    s215_row_t *r = &g_s215_rows[g_s215_rows_n++];
+    r->phrase = phrase;
+    r->hp = hp;
+    if (!pool_n) {
+        for (int i = 0; i < 5; ++i) r->tg[i] = NAN;
+        return;
+    }
+    r->tg[0] = s215_as_dumped(cart->durt_valid ? (double)cart->durt_mean : -1.0, 4);
+    r->tg[1] = s215_as_dumped(cart->durt_valid ? (double)cart->durt_var : 0.0, 6);
+    r->tg[2] = s215_as_dumped(cart->f0tr_valid ? (double)cart->f0tr_mean : -1.0, 4);
+    r->tg[3] = s215_as_dumped(cart->f0tr_valid ? (double)cart->f0tr_var : 0.0, 6);
+    r->tg[4] = 1.0f;
+}
+
+static int s215_discard(void *ctx, const int16_t *samples, size_t n)
+{
+    (void)ctx; (void)samples; (void)n;
+    return SPFY_OK;
+}
+
+static int s215_add_pin(uint32_t phrase, uint32_t hp, uint32_t uid)
+{
+    if (g_s215_pin_n + 3u > g_s215_pin_cap) {
+        size_t cap = g_s215_pin_cap ? g_s215_pin_cap * 2u : 3072u;
+        uint32_t *t = (uint32_t *)realloc(g_s215_pin, cap * sizeof *t);
+        if (!t) return SPFY_E_NOMEM;
+        g_s215_pin = t;
+        g_s215_pin_cap = cap;
+    }
+    g_s215_pin[g_s215_pin_n++] = phrase;
+    g_s215_pin[g_s215_pin_n++] = hp;
+    g_s215_pin[g_s215_pin_n++] = uid;
+    return SPFY_OK;
+}
+
+int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
+                       spfy_wav_writer_t *sink,
+                       const spfy_synth_callbacks_t *cb,
+                       spfy_synth_stats_t *out_stats);
+
+static spfy_s215_t g_s215_model;
+static char        g_s215_path[512];
+static int         g_s215_state;    /* of g_s215_path: 1 loaded, -1 unusable */
+static char        g_s215_err[768]; /* why, when unusable */
+static int         g_s215_err_said;
+
+/* The model for the loaded voice, or NULL. A different path (SAPI switching
+ * voices) reloads. */
+static const spfy_s215_t *s215_model(const spfy_voice_t *v)
+{
+    char buf[sizeof g_s215_path];
+    const char *env = spfy_env("SPFY_S215_MODEL");
+    int named = env && *env;
+    if (!named && !s2m_on()) return NULL;
+    const char *path = s2m_table("SPFY_S215_MODEL", ".s215", buf, sizeof buf);
+    if (!path || strlen(path) >= sizeof g_s215_path) return NULL;
+    if (strcmp(path, g_s215_path) != 0) {
+        if (g_s215_state > 0) spfy_s215_free(&g_s215_model);
+        snprintf(g_s215_path, sizeof g_s215_path, "%s", path);
+        g_s215_state = -1;
+        g_s215_err[0] = 0;
+        g_s215_err_said = 0;
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            fclose(f);
+            if (spfy_s215_load(path, &g_s215_model) != SPFY_OK) {
+                snprintf(g_s215_err, sizeof g_s215_err, "the model %s cannot be loaded", path);
+            } else if (g_s215_model.n_units != v->units.n_units) {
+                snprintf(g_s215_err, sizeof g_s215_err,
+                         "the model %s is for a voice of %u units, this one has %u",
+                         path, g_s215_model.n_units, v->units.n_units);
+                spfy_s215_free(&g_s215_model);
+            } else {
+                g_s215_state = 1;
+            }
+        } else if (named) {
+            snprintf(g_s215_err, sizeof g_s215_err, "the model %s (SPFY_S215_MODEL) cannot be opened", path);
+        } else {
+            snprintf(g_s215_err, sizeof g_s215_err, "this voice has no model (%s not found)", path);
+        }
+    }
+    return g_s215_state > 0 ? &g_s215_model : NULL;
+}
+
+/* Said once per model path, when an utterance asked for the model and goes
+ * to the 3.0.5 selector without it. */
+static void s215_fallback_note(void)
+{
+    const char *env = spfy_env("SPFY_S215_MODEL");
+    if (g_s215_err_said || g_s215_state >= 0 || !g_s215_err[0]) return;
+    if (!s2m_on() && !(env && *env)) return;
+    g_s215_err_said = 1;
+    spfy_log_err("Speechify 2 mode: %s; the 3.0.5 selector speaks instead", g_s215_err);
+}
+
+/* `\!s2m` leading the text, also behind a leading `\!s4m`. */
+static int s2m_tag_leads(const char *text)
+{
+    const char *p = text;
+    if (!p) return 0;
+    if (s2m_tag_strip(&p)) return 1;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (p[0] != '\\') return 0;
+    if (p[1] == '!') ++p;
+    if ((p[1] == 's' || p[1] == 'S') && p[2] == '4' && (p[3] == 'm' || p[3] == 'M')
+            && !isalnum((unsigned char)p[4])) {
+        p += 4;
+        return s2m_tag_strip(&p);
+    }
+    return 0;
+}
+
+const char *spfy_s2m_model_error(const spfy_voice_t *v, const char *text)
+{
+    const char *env = spfy_env("SPFY_S215_MODEL");
+    s2m_scope_t scope;
+    int scoped = 0;
+    if (!s2m_on() && !g_s2m_forbidden && (g_s2m_pending || s2m_tag_leads(text))) {
+        s2m_scope_enter(&scope);
+        scoped = 1;
+    }
+    int asked = s2m_on() || (env && *env);
+    const spfy_s215_t *m = asked ? s215_model(v) : NULL;
+    if (scoped) s2m_scope_leave(&scope);
+    return (asked && !m && g_s215_state < 0 && g_s215_err[0]) ? g_s215_err : NULL;
+}
+
+/* Fills g_s215_pin for `text`, or leaves it empty (the utterance then goes
+ * through the stock search): the front end's text and the engine's
+ * half-phones not lining up. */
+static int spfy_text_has_inline_markup(const char *text);
+static char *build_inline_mixed_tagged(spfy_fe_t *fe, const char *text);
+
+static void s215_plan(spfy_voice_t *v, const char *text)
+{
+    g_s215_pin_n = 0;
+    if (g_s215_busy || g_s215_state <= 0) return;
+    const spfy_s215_t *mp = &g_s215_model;
+    char *mixed = NULL;
+
+    spfy_wav_writer_t null_sink;
+    memset(&null_sink, 0, sizeof null_sink);
+    if (spfy_wav_open_callback(&null_sink, s215_discard, NULL, v->vdb.sample_rate) != SPFY_OK) return;
+    g_s215_rows_n = 0;
+    g_s215_collect = 1;
+    g_s215_busy = 1;
+    /* the planning pass is not what is heard: keep it out of the live trace */
+    FILE *trace = spfy_trace_get_sink();
+    spfy_trace_set_sink(NULL);
+    int rc = spfy_synth_to_sink(v, text, &null_sink, NULL, NULL);
+    spfy_trace_set_sink(trace);
+    (void)trace;
+    g_s215_collect = 0;
+    g_s215_busy = 0;
+    spfy_wav_close(&null_sink);
+    if (rc != SPFY_OK || !g_s215_rows_n) return;
+
+    size_t cap = strlen(text) * 80u + 65536u;
+    char *raw = (char *)malloc(cap);
+    spfy_s215_utt_t utt;
+    memset(&utt, 0, sizeof utt);
+    float *tg = NULL;
+    int32_t *slots = NULL, *picks = NULL;
+    size_t n_slots = g_s215_rows_n, made = 0;
+    /* text with \![SPR], \!pN or <pron>: the front end cannot read it; the
+     * engine spoke the merged form, so the selector must see that one too */
+    const char *tag = raw;
+    if (spfy_text_has_inline_markup(text)) tag = mixed = build_inline_mixed_tagged(v->fe, text);
+    else if (!raw || spfy_fe_text_to_tagged(v->fe, text, raw, cap) <= 0) goto done;
+    if (!tag || spfy_s215_parse_fe(mp, tag, strlen(tag), &utt) != SPFY_OK) goto done;
+    if ((size_t)utt.t.n_phones * 2u != n_slots) {
+        if (synth_is_verbose() || spfy_env("SPFY_S215_DUMP"))
+            fprintf(stderr, "s215: the front end gives %u sounds, the engine %zu half-phones; stock selection is used\n",
+                    utt.t.n_phones, n_slots);
+        goto done;
+    }
+    tg = (float *)malloc(n_slots * 5u * sizeof *tg);
+    slots = (int32_t *)malloc(n_slots * sizeof *slots);
+    picks = (int32_t *)malloc(n_slots * sizeof *picks);
+    if (!tg || !slots || !picks) goto done;
+    for (size_t i = 0; i < n_slots; ++i) {
+        memcpy(tg + i * 5u, g_s215_rows[i].tg, sizeof g_s215_rows[i].tg);
+        slots[i] = (int32_t)i;
+    }
+    if (spfy_s215_learned_targets(mp, &utt, tg) != SPFY_OK) goto done;
+    /* one stretch per phrase of the front end's output */
+    for (size_t a = 0, b; a < n_slots; a = b) {
+        for (b = a; b < n_slots && utt.phrase[b / 2u] == utt.phrase[a / 2u]; ++b) {}
+        uint32_t len = (uint32_t)(b - a);
+        spfy_s215_slot_t *sl = (spfy_s215_slot_t *)calloc(len, sizeof *sl);
+        if (!sl) break;
+        int prepared = spfy_s215_prepare(mp, &utt.t, slots + a, len, sl) == SPFY_OK;
+        if (prepared) {
+            /* SPFY_S215_DUMP_CANDS=<file>: every candidate the selector weighs,
+             * "slot unit landing_cost unit_cost stay_score" after a
+             * "# <half-phones>" line per utterance (off-air label proposals) */
+            const char *cd = spfy_env("SPFY_S215_DUMP_CANDS");
+            FILE *cf = (cd && *cd) ? fopen(cd, "a") : NULL;
+            if (cf) {
+                if (a == 0) fprintf(cf, "# %zu\n", n_slots);
+                for (uint32_t k = 0; k < len; ++k)
+                    for (uint32_t i = 0; i < sl[k].n; ++i)
+                        fprintf(cf, "%zu %d %.4f %.4f %.4f\n", a + k, sl[k].cand[i], (double)sl[k].e[i],
+                                (double)sl[k].uc[i], sl[k].z[i]);
+                fclose(cf);
+            }
+        }
+        if (prepared && spfy_s215_decode(mp, sl, len, picks + a) == SPFY_OK) {
+            /* SPFY_S215_SWAP=<file>: "slot unit" lines replace the selector's
+             * pick at those half-phones (hearing other units inside a sentence) */
+            const char *sw = spfy_env("SPFY_S215_SWAP");
+            FILE *sf = (sw && *sw) ? fopen(sw, "r") : NULL;
+            if (sf) {
+                unsigned long s;
+                int u;
+                while (fscanf(sf, "%lu %d", &s, &u) == 2)
+                    if (s >= a && s < b) picks[s] = u;
+                fclose(sf);
+            }
+            for (size_t k = a; k < b; ++k) {
+                if (picks[k] < 0) continue;
+                if (s215_add_pin(g_s215_rows[k].phrase, g_s215_rows[k].hp, (uint32_t)picks[k]) == SPFY_OK) ++made;
+            }
+        } else {
+            for (size_t k = a; k < b; ++k) picks[k] = -1;
+        }
+        spfy_s215_slots_free(sl, len);
+        free(sl);
+    }
+    {
+        /* SPFY_S215_DUMP=<file>: "slot unit" per half-phone, -1 = left to the stock search */
+        const char *dump = spfy_env("SPFY_S215_DUMP");
+        FILE *f = (dump && *dump) ? fopen(dump, "a") : NULL;
+        if (f) {
+            for (size_t k = 0; k < n_slots; ++k) fprintf(f, "%zu %d\n", k, picks[k]);
+            fclose(f);
+        }
+    }
+    {
+        /* SPFY_S215_DUMP_TG=<file>: "slot unit" then, for the first 5 learned
+         * targets, the target and the chosen unit's own value */
+        const char *dt = spfy_env("SPFY_S215_DUMP_TG");
+        FILE *f = (dt && *dt && utt.props && mp->NPROP >= 5u) ? fopen(dt, "a") : NULL;
+        if (f) {
+            for (size_t k = 0; k < n_slots; ++k) {
+                fprintf(f, "%zu %d", k, picks[k]);
+                for (uint32_t j = 0; j < 5u; ++j)
+                    fprintf(f, " %.3f %.3f", (double)utt.props[k * mp->NPROP + j],
+                            picks[k] >= 0 ? (double)mp->uprops[(size_t)picks[k] * mp->NPROP + j] : 0.0);
+                fputc('\n', f);
+            }
+            fclose(f);
+        }
+    }
+    if (synth_is_verbose())
+        fprintf(stderr, "s215: %zu of %zu half-phones chosen by the learned 2.1.5 selector\n", made, n_slots);
+done:
+    free(raw);
+    free(mixed);
+    free(tg);
+    free(slots);
+    free(picks);
+    spfy_s215_utt_free(&utt);
 }
 
 /* SPFY_PIN_FILE: "phrase slot uid" lines. A listed slot's pool becomes that
@@ -2477,6 +4438,14 @@ static void target_oracle_apply(const spfy_voice_t *v, uint32_t phrase,
  * pin are dropped (pin_conflict), so PSA can stay on. */
 static int pin_lookup(uint32_t phrase, uint32_t slot, uint32_t *out_uid)
 {
+    if (!g_s215_collect) {
+        for (size_t i = 0; i + 2u < g_s215_pin_n; i += 3u) {
+            if (g_s215_pin[i] == phrase && g_s215_pin[i + 1u] == slot) {
+                *out_uid = g_s215_pin[i + 2u];
+                return 1;
+            }
+        }
+    }
     static int loaded = 0;
     static uint32_t *tab = NULL;
     static size_t n = 0;
@@ -2504,6 +4473,11 @@ static int pin_lookup(uint32_t phrase, uint32_t slot, uint32_t *out_uid)
             *out_uid = tab[i + 2];
             return 1;
         }
+    }
+    if (phrase == g_s2m_phrase && slot < g_s2m_hp_n
+            && g_s2m_hp[slot] != UINT32_MAX) {
+        *out_uid = g_s2m_hp[slot];
+        return 1;
     }
     return 0;
 }
@@ -2681,6 +4655,58 @@ static uint32_t pool_cand(const uint8_t *prsl_pool,
     return prsl_pool ? spfy_prsl_cand(prsl_pool, i) : bucket_pool[i];
 }
 
+/* The steered pool for one half-phone, in a buffer valid until the next call;
+ * pool_n unchanged when no row covers it or the result would be empty. */
+static uint32_t s2m_steer_pool(uint32_t phrase, uint32_t hp,
+                               const spfy_voice_t *v, const uint8_t **pool,
+                               const uint32_t **bucket, uint32_t pool_n)
+{
+    static uint32_t *buf;
+    static uint32_t  cap;
+    if (phrase != g_s2m_st_phrase || hp >= g_s2m_st_hp_n || !pool_n)
+        return pool_n;
+    const s2m_steer_t *e = g_s2m_st_hp[hp];
+    if (!e) return pool_n;
+    spfy_unit_record_t ref, ur;
+    uint32_t ref_uid = pool_cand(*pool, *bucket, 0);
+    if (spfy_unit_record_get(&v->units, ref_uid, &ref) != SPFY_OK)
+        return pool_n;
+    uint32_t need = pool_n + e->n;
+    if (need > cap) {
+        uint32_t *t = (uint32_t *)realloc(buf, need * sizeof *t);
+        if (!t) return pool_n;
+        buf = t;
+        cap = need;
+    }
+    uint32_t n = 0;
+    if (!e->only) {
+        for (uint32_t i = 0; i < pool_n; ++i) {
+            uint32_t u = pool_cand(*pool, *bucket, i);
+            int drop = 0;
+            for (uint32_t k = 0; k < e->n && !drop; ++k)
+                drop = (e->uids[k] < 0 && (uint32_t)-e->uids[k] == u);
+            if (!drop) buf[n++] = u;
+        }
+    }
+    uint32_t kept = n;
+    for (uint32_t k = 0; k < e->n; ++k) {
+        if (e->uids[k] <= 0) continue;
+        uint32_t u = (uint32_t)e->uids[k];
+        int dup = 0;
+        for (uint32_t i = 0; i < kept && !dup; ++i) dup = (buf[i] == u);
+        if (dup || u >= v->units.n_units
+                || spfy_unit_record_get(&v->units, u, &ur) != SPFY_OK
+                || ur.phone_center != ref.phone_center
+                || (u & 1u) != (ref_uid & 1u))
+            continue;
+        buf[n++] = u;
+    }
+    if (!n) return pool_n;
+    *pool = NULL;
+    *bucket = buf;
+    return n;
+}
+
 /* Engine-faithful FUN_08e8b620 join cost. Same-rec adjacent
  * (prev_join_key+1 == curr_uid && unit.flag_b) -> 0. Hash hit -> cell
  * cost. Hash miss + curve gate fires -> MISSING_JOIN_COST + F0_EDGE *
@@ -2693,7 +4719,7 @@ static float dag_join_cb(uint32_t prev_uid_join_key, uint32_t curr_uid,
                          int32_t  prev_c7c,  int32_t  prev_c80,
                          uint32_t curr_c6c,  void    *user)
 {
-    (void)prev_slot; (void)prev_idx; (void)curr_slot; (void)curr_idx;
+    (void)prev_idx; (void)curr_idx;
     const join_ctx_t *jc = (const join_ctx_t *)user;
     float cost = 0.0f;
     const char *path = "";
@@ -2708,9 +4734,42 @@ static float dag_join_cb(uint32_t prev_uid_join_key, uint32_t curr_uid,
             goto dump;
         }
     }
+    if (jc->kind_on && curr_slot < jc->slot_kind_n) {
+        uint8_t kind = jc->slot_kind[curr_slot];
+        if (prev_slot < jc->slot_kind_n && jc->slot_kind[prev_slot] == 3) kind = 3;
+        const float *kw = jc->kw[kind];
+        float cell = 0.0f;
+        if (spfy_hash_lookup(jc->hash, prev_uid_join_key, curr_uid, &cell) == SPFY_OK) {
+            cost = kw[0] * cell + kw[1];
+            path = "kind_hit";
+            path_kind = 1;
+        } else {
+            float cv = 0.0f;
+            if (jc->curve && (int32_t)curr_c6c > 20 && prev_c80 < 15 && prev_c7c > 20) {
+                int32_t idx = (int32_t)curr_c6c - jc->curve_sub_off - prev_c7c;
+                if (idx < 0) idx = 0;
+                else if (idx >= jc->curve_max_idx) idx = jc->curve_max_idx - 1;
+                cv = spfy_le_f32(jc->curve + (size_t)idx * 4u);
+            }
+            cost = kw[2] + kw[3] * cv;
+            path = "kind_miss";
+            path_kind = 2;
+        }
+        if (cost < 0.0f) cost = 0.0f;
+        goto dump;
+    }
     if (jc->edge_frames && jc->edge_all) {
         cost = edge_join_cost(jc, prev_uid_join_key, curr_uid);
         path = "edge_all";
+        if (jc->edge_f0 && jc->curve && (int32_t)curr_c6c > 20
+                && prev_c80 < 15 && prev_c7c > 20) {
+            int32_t idx = (int32_t)curr_c6c - jc->curve_sub_off - prev_c7c;
+            if (idx < 0) idx = 0;
+            else if (idx >= jc->curve_max_idx) idx = jc->curve_max_idx - 1;
+            cost += jc->f0_edge_change_weight
+                  * spfy_le_f32(jc->curve + (size_t)idx * 4u);
+            path = "edge_f0";
+        }
         path_kind = 1;
         goto dump;
     }
@@ -4193,6 +6252,10 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
         }
     }
 
+    int s2m_tag = text ? s2m_tag_strip(&text) : 0;
+    s2m_scope_t s2m_scope;
+    int s2m_scoped = 0;
+
     spfy4_env_scope_t s4_scope;
     int s4_scoped = 0;
     if (text && !g_s4_forbidden) {
@@ -4217,6 +6280,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             spfy4_apply_defaults(NULL);
             while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') ++q;
             text = q;
+            if (!s2m_tag) s2m_tag = s2m_tag_strip(&text);
             /* Words after the tag? */
             for (const char *r = text; *r; ++r)
                 if (isalnum((unsigned char)*r)) { s4_scoped = 1; break; }
@@ -4234,6 +6298,48 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
                 s4_scope = g_s4_pending_scope;
                 g_s4_pending = 0;
             }
+        }
+    }
+
+    if (text && (s2m_tag || g_s2m_pending) && !g_s2m_forbidden) {
+        int words = 0;
+        for (const char *r = text; *r; ++r)
+            if (isalnum((unsigned char)*r)) { words = 1; break; }
+        if (words) {
+            s2m_scope_enter(&s2m_scope);
+            s2m_scoped = 1;
+            g_s2m_pending = 0;
+        } else if (s2m_tag) {
+            g_s2m_pending = 1;
+        }
+    }
+
+    if (!g_s215_busy) {
+        g_s215_live = text && s215_model(v) != NULL;
+        if (text && !g_s215_live) s215_fallback_note();
+    }
+
+    /* The voice's phrase rules (<name>.s2r) rewrite the text before the FE
+     * for the learned 2.1.5 selector (unless SPFY_S215_NO_S2R=1).
+     * SPFY_S2R_DUMP=1 prints the rewritten text. */
+    char *s2r_buf = NULL;
+    if (!g_s215_busy && text && s2r_rules_on()) {
+        s2m_load();
+        if ((s2r_buf = s2r_apply(text)) != NULL) {
+            if (spfy_env("SPFY_S2R_DUMP")) fprintf(stderr, "[s2r] %s\n", s2r_buf);
+            text = s2r_buf;
+        }
+    }
+
+    /* The learned 2.1.5 selector plans the utterance first (see s215_plan).
+     * Not for a mode tag still waiting for its words. */
+    if (!g_s215_busy && (g_s215_live || g_s215_pin_n)) {
+        g_s215_pin_n = 0;
+        if (g_s215_live && !g_s4_pending && !g_s2m_pending) {
+            int split_pending = g_split_pending;
+            g_split_pending = 0;
+            s215_plan(v, text);
+            g_split_pending = split_pending;
         }
     }
 
@@ -4395,6 +6501,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             }
         }
     }
+    s2m_ap_begin(sink, text);
     if (spfy_env("SPFY_ETAGS_DUMP"))
         fprintf(stderr, "[etags] resolved: %s\n", text);
 
@@ -5054,6 +7161,10 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
         }
     }
 
+    s2m_phrase(phrase_idx, n_hp, hp_word_idx, &tree, &fe_utt);
+    s2m_ap_phrase(phrase_idx, n_hp, hp_word_idx, &tree, &fe_utt, v,
+                  (const uint32_t (*)[5])slice_ctx.ctx, hp_to_post);
+
     /* Per-hp SSML / Balabolka prosody overrides. */
     hp_pitch_st = (int8_t *)calloc(n_hp, sizeof *hp_pitch_st);
     hp_rate_pct = (int16_t *)calloc(n_hp, sizeof *hp_rate_pct);
@@ -5309,11 +7420,24 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
 
     uint32_t total_cands = 0, n_empty = 0;
     int verbose = (spfy_env("SPFY_SYNTH_DEBUG") != NULL);
+    static int ext_sel = -1, ext_tc = 0;
+    if (ext_sel < 0) {
+        const char *e = spfy_env("SPFY_EXTEND_SELECTIONS");
+        ext_sel = (e && *e) ? atoi(e) : 0;
+        if (ext_sel < 0) ext_sel = 0;
+        if (ext_sel > 256) ext_sel = 256;
+        const char *t = spfy_env("SPFY_EXTEND_TC");
+        ext_tc = !t ? 0 : !strcmp(t, "min") ? 1 : !strcmp(t, "score") ? 2 : 0;
+    }
+    uint32_t prev_ext_n = 0;
     for (uint32_t hp = 0; hp < n_hp; ++hp) {
         uint32_t s = hp_to_post[hp];
         const uint32_t *ctx5 = slice_ctx.ctx[s];
         const uint32_t *sp5  = sp_tab.sp[s];
         uint32_t q5 = q5_per_slot[s];
+        uint32_t ext_prev = prev_ext_n;
+        int slot_pinned = 0;
+        prev_ext_n = 0;
 
         /* PRSL pool query: triphone context = ctx[1]*10000+ctx[2]*100+ctx[3]. */
         uint32_t hp_bound = v->phone_order.n_phones
@@ -5352,6 +7476,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             pin_uid     = (hp == 0) ? 0u : (v->units.n_units - 1u);
             pool_bucket = &pin_uid;
             pool_n      = 1u;
+            slot_pinned = 1;
             goto pool_ready;
         }
         /* Which rung of the backoff ladder fed this slot. A candidate reached
@@ -5415,6 +7540,10 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             pool        = NULL;
             pool_bucket = &pin_uid;
             pool_n      = 1u;
+            slot_pinned = 1;
+        } else {
+            pool_n = s2m_steer_pool(phrase_idx, hp, v, &pool, &pool_bucket,
+                                    pool_n);
         }
         /* NO clamp by default. */
         {
@@ -5520,6 +7649,8 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             || !cand_c70[hp] || !cand_c78[hp]) {
             rc = SPFY_E_NOMEM; goto fail;
         }
+        for (uint32_t i = 0; i < pool_n; ++i)
+            cbuf[hp][i] = pool_cand(pool, pool_bucket, i);
         /* SPFY_UID_DUMP - see spfy_uid_dump_fp(). One NDJSON record per
          * half-phone slot listing EVERY candidate the DP was allowed to
          * consider. The matching "pick" record is emitted after the DP, and
@@ -5536,18 +7667,17 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
         if (spfy_uid_dump_fp()) {
             FILE *uf = spfy_uid_dump_fp();
             fprintf(uf, "{\"t\":\"cands\",\"phrase\":%u,\"slot\":%u,"
-                        "\"phone\":%u,\"n\":%u,\"uids\":[",
+                        "\"phone\":%u,\"ctx\":[%u,%u,%u],\"n\":%u,\"uids\":[",
                     (unsigned)phrase_idx, (unsigned)hp,
-                    (unsigned)ctx5[2], (unsigned)pool_n);
+                    (unsigned)ctx5[2], (unsigned)ctx5[1], (unsigned)ctx5[2],
+                    (unsigned)ctx5[3], (unsigned)pool_n);
             for (uint32_t i = 0; i < pool_n; ++i)
-                fprintf(uf, "%s%u", i ? "," : "",
-                        (unsigned)pool_cand(pool, pool_bucket, i));
+                fprintf(uf, "%s%u", i ? "," : "", (unsigned)cbuf[hp][i]);
             fprintf(uf, "]}\n");
         }
 
         for (uint32_t i = 0; i < pool_n; ++i) {
-            uint32_t cand_uid = pool_cand(pool, pool_bucket, i);
-            cbuf[hp][i] = cand_uid;
+            uint32_t cand_uid = cbuf[hp][i];
             spfy_unit_record_t ur;
             if (spfy_unit_record_get(&v->units, cand_uid, &ur) == SPFY_OK) {
                 /* mem+0x10 = disk+0x11 = f0_end, mem+0x11 = disk+0x12 =
@@ -5563,6 +7693,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
         for (int i = 0; i < 5; ++i) ctx_in.ctx[i] = (int32_t)ctx5[i];
         spfy_anchor_sp_target_t sp_in;
         for (int i = 0; i < 5; ++i) sp_in.sp[i] = sp5[i];
+        target_oracle_sp(v, phrase_idx, hp, sp_in.sp);
 
         cart_feat_ctx_t cfc = { &adapter, q5, v, 0 };
         spfy_anchor_cart_t cart = {0};
@@ -5670,6 +7801,19 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
                         + (cart.f0tr_mean - f0base) * f0range;
                 }
             }
+            /* SPFY_FINAL_F0_W=k (2.x experiments, NOT engine behaviour): the
+             * F0 target cost of a boundary-tone (phrase-final) syllable is
+             * multiplied by k; 2.1.5 Donna's phrase ends fall much less than
+             * ours and only a strong F0 term reproduces that. */
+            if (cart.f0tr_valid && hp_btone[hp]) {
+                static float fw = -1.0f;
+                if (fw < 0.0f) {
+                    const char *e = spfy_env("SPFY_FINAL_F0_W");
+                    fw = (e && *e) ? (float)atof(e) : 1.0f;
+                    if (fw < 0.0f) fw = 1.0f;
+                }
+                if (fw != 1.0f) cart.f0tr_var *= sqrtf(fw);
+            }
         }
         target_oracle_apply(v, phrase_idx, hp, &cart);
         {
@@ -5691,6 +7835,8 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
                 "{\"hp_comp_slot\":1,\"hp\":%u,\"post\":%u,\"pool_n\":%u}\n",
                 hp, s, pool_n);
         }
+        if (g_s215_collect && !silence_slot)
+            s215_note_slot(phrase_idx, hp, pool_n, &cart);
         for (uint32_t i = 0; i < pool_n; ++i) {
             float c = NAN;
             int rcs = spfy_hp_innerscorer(&v->av, &ctx_in, &sp_in, &cart,
@@ -5933,9 +8079,11 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
              *
              * -- i.e. on equal cost it moves the LARGER uid earlier. The
              * int at cand+0 is the uid (FUN_08e88de0 indexes the unit
-             * table with it). Ordering matters downstream because the
-             * DP's predecessor scan and the early-exit bound both walk
-             * candidates in array order.
+             * table with it). Re-decoded 2026-11-21 (0x08e88cce, signed
+             * CMP/JG): confirmed. Ordering matters downstream because the
+             * DP re-sorts each slot with FUN_08e8b580, which is UNSTABLE
+             * (swaps equal keys), so this order decides how tied DP cells
+             * come out (see engine_fwd_sort in usel/viterbi.c).
              *
              * We use a selection sort (counts are small post-prune); with
              * a TOTAL comparator the result is identical to the engine's
@@ -5943,13 +8091,15 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
              * within a pool so no two entries compare equal.
              * SPFY_NO_HP_SORT_UID_TIE=1 reverts to cost-only for A/B. */
             int sort_uid_tie = (spfy_env("SPFY_NO_HP_SORT_UID_TIE") == NULL);
+            int sort_uid_asc = (spfy_env("SPFY_HP_SORT_UID_ASC") != NULL);
             for (uint32_t a = 0; a + 1 < kept; ++a) {
                 uint32_t mn = a;
                 for (uint32_t b = a + 1; b < kept; ++b) {
                     if (tbuf[hp][b] < tbuf[hp][mn]
                         || (sort_uid_tie
                             && tbuf[hp][b] == tbuf[hp][mn]
-                            && cbuf[hp][b] > cbuf[hp][mn])) mn = b;
+                            && (sort_uid_asc ? cbuf[hp][b] < cbuf[hp][mn]
+                                             : cbuf[hp][b] > cbuf[hp][mn]))) mn = b;
                 }
                 if (mn != a) {
                     float    tt = tbuf[hp][a];
@@ -5988,6 +8138,75 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
                 fprintf(stderr, "]}\n");
             }
             pool_n = kept;
+        }
+
+        /* SPFY_EXTEND_SELECTIONS=N: Festival clunits' extend_selections
+         * (clunits.cc TS_candlist), for the Speechify 2.x experiments. Up to
+         * N units that continue a previous-slot candidate in its recording
+         * (uid+1 with flag_b, so that join is free) are added when they are
+         * this slot's half-phone class. The previous slot's own extensions
+         * are scanned first, as clunits prepends them. SPFY_EXTEND_TC: zero
+         * (clunits, default), min (this slot's best) or score (the unit's
+         * real cost, which can re-admit a pruned continuation). */
+        if (ext_sel > 0 && hp > 0 && !slot_pinned && vslots[hp - 1].n_cands > 0) {
+            const spfy_viterbi_slot_t *pv = &vslots[hp - 1];
+            uint32_t pn = pv->n_cands, cap = pool_n + (uint32_t)ext_sel, add = 0;
+            uint32_t *nc = (uint32_t *)realloc(cbuf[hp], cap * sizeof *nc);
+            if (nc) cbuf[hp] = nc;
+            float *nt = (float *)realloc(tbuf[hp], cap * sizeof *nt);
+            if (nt) tbuf[hp] = nt;
+            uint8_t **f0b[4] = { cand_c68, cand_c6c, cand_c70, cand_c78 };
+            int ok = nc && nt;
+            for (int a = 0; a < 4 && ok; ++a) {
+                uint8_t *p = (uint8_t *)realloc(f0b[a][hp], cap);
+                if (p) f0b[a][hp] = p; else ok = 0;
+            }
+            if (!ok) { rc = SPFY_E_NOMEM; goto fail; }
+            float best = 0.0f;
+            for (uint32_t i = 0; i < pool_n; ++i)
+                if (i == 0 || tbuf[hp][i] < best) best = tbuf[hp][i];
+            for (uint32_t k = 0; k < pn && add < (uint32_t)ext_sel; ++k) {
+                uint32_t i = k < ext_prev ? pn - ext_prev + k : k - ext_prev;
+                uint32_t nu = pv->cands[i] + 1u;
+                if (nu >= v->units.n_units || !spfy_unit_flag_b(&v->units, nu))
+                    continue;
+                spfy_unit_record_t ur;
+                if (spfy_unit_record_get(&v->units, nu, &ur) != SPFY_OK)
+                    continue;
+                if ((uint32_t)ur.phone_center * 2u + (ur.is_first_half ? 0u : 1u)
+                    != ctx5[2])
+                    continue;
+                uint32_t j = 0;
+                while (j < pool_n + add && cbuf[hp][j] != nu) ++j;
+                if (j < pool_n + add) continue;
+                float c = ext_tc == 1 ? best : 0.0f;
+                if (ext_tc == 2) {
+                    int rcs = spfy_hp_innerscorer(&v->av, &ctx_in, &sp_in, &cart,
+                                                  nu, &c);
+                    if (rcs != SPFY_OK || isnan(c) || isinf(c)) c = 1e9f;
+                }
+                j = pool_n + add++;
+                cbuf[hp][j] = nu;
+                tbuf[hp][j] = c;
+                cand_c68[hp][j] = ur.f0_mid;
+                cand_c6c[hp][j] = ur.f0_end;
+                cand_c70[hp][j] = ur.f0_start;
+                cand_c78[hp][j] = 0;
+            }
+            pool_n += add;
+            prev_ext_n = add;
+            if (add && spfy_uid_dump_fp()) {
+                FILE *uf = spfy_uid_dump_fp();
+                fprintf(uf, "{\"t\":\"cands\",\"phrase\":%u,\"slot\":%u,"
+                            "\"phone\":%u,\"ctx\":[%u,%u,%u],\"n\":%u,\"ext\":%u,"
+                            "\"uids\":[",
+                        (unsigned)phrase_idx, (unsigned)hp, (unsigned)ctx5[2],
+                        (unsigned)ctx5[1], (unsigned)ctx5[2], (unsigned)ctx5[3],
+                        (unsigned)pool_n, (unsigned)add);
+                for (uint32_t i = 0; i < pool_n; ++i)
+                    fprintf(uf, "%s%u", i ? "," : "", (unsigned)cbuf[hp][i]);
+                fprintf(uf, "]}\n");
+            }
         }
 
         vslots[hp].cands = cbuf[hp];
@@ -6673,6 +8892,8 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
      * anchor BYPASS its HP children. */
     join_ctx_t jc;
     jc.hash = &v->hash; jc.units = &v->units;
+    jc.slot_kind = NULL; jc.slot_kind_n = 0u; jc.kind_on = 0;
+    memset(jc.kw, 0, sizeof jc.kw);
     /* miss_default is only used when the hist curve fails to load
      * (degenerate fallback). */
     jc.miss_default = 0.0f;
@@ -6738,6 +8959,9 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
         jc.edge_k      = ec ? ec->scale * ec->jw * k : 0.0f;
         jc.edge_off    = ec ? ec->jo : 0.0f;
         jc.edge_all    = spfy_env("SPFY_JOIN_EDGE_ALL") != NULL;
+        e = spfy_env("SPFY_USE_EDGEFRAMES");
+        jc.edge_f0     = (ec && e && *e) ? 1 : 0;
+        if (jc.edge_f0) jc.edge_all = 1;
     }
     if (jc.apply_join_w && synth_is_verbose())
         fprintf(stdout, "join weighting ON: cost = %.3f*cell + %.3f\n",
@@ -6820,10 +9044,13 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
         /* cfg+0x94, per voice. */
         int path_f0_flag =
             (spfy_vcf_f32(&v->vcf, "GET_RID_OF_PATH_F0", 0.0f) != 0.0f);
+        uint8_t *slot_kind = join_kind_slots(&tree, v, slice_ctx.ctx, &jc);
         int rc_v = spfy_viterbi_run_dag(dag_slots, tree.n_slots,
                                          dag_join_cb, &jc,
                                          path_slots_buf, path_uids_buf,
                                          &path_len, &total, path_f0_flag);
+        free(slot_kind);
+        jc.slot_kind = NULL; jc.slot_kind_n = 0u; jc.kind_on = 0;
         if (rc_v != SPFY_OK) {
             fprintf(stderr, "viterbi-dag failed: %s\n", spfy_strerror(rc_v));
             free(path_slots_buf); free(path_uids_buf);
@@ -6882,8 +9109,16 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
             uint32_t hp_span_n = last_hp - first_hp + 1u;
             uint32_t fill_n = (span_n < hp_span_n) ? span_n : hp_span_n;
             for (uint32_t k2 = 0; k2 < fill_n; ++k2) {
-                if (first_hp + k2 < n_slots)
+                if (first_hp + k2 < n_slots) {
                     path_uids[first_hp + k2] = ss + k2;
+                    /* [live-trace] a whole word / syllable won as ONE node:
+                     * report its half-phones too, or the viz sees no pick
+                     * for them (es-MX and fr-CA lean on syllable anchors). */
+                    spfy_trace_eventf("pick",
+                        "{\"slot\":%u,\"uid\":%u,\"anchor\":\"%s\"}",
+                        first_hp + k2, ss + k2,
+                        k == SPFY_SK_WORD ? "word" : "syllable");
+                }
             }
             /* For partial anchors (uid range < hp span), mark the
              * "overshoot" HPs (consumed by the anchor but with no
@@ -7566,8 +9801,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
         ((pau_full || n_slots < 2u) ? 0u \
          : ((si) < 2u ? pau_smp_lead \
             : ((si) >= n_slots - 2u ? pau_smp_trail \
-               : (uint32_t)(((uint32_t)inline_pau_p_at(parsed, phrase_idx, (si), pw_lo, pw_hi) \
-                             + 1u) / 2u) * pau_sps)))
+               : inline_pau_smp(parsed, phrase_idx, (si), pw_lo, pw_hi, pau_sps))))
     /* Same slots, engine units: p/2 ms unrounded, 0 where no pause applies. */
     #define PAU_TARGET_MS(si) \
         ((pau_full || n_slots < 2u) ? 0.0f \
@@ -7726,25 +9960,17 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
         uint32_t run_n = 1;
         if (!no_run) {
             while (s + run_n < n_slots) {
-                uint32_t v_prev = path_uids[s + run_n - 1];
-                uint32_t v_next = path_uids[s + run_n];
-                if (v_next == 0 || v_next == SILENCE_UID(v)
-                    || v_next >= v->units.n_units) break;
-                if (v_next != v_prev + 1u) break;
+                if (!run_continues(v, path_uids[s + run_n - 1],
+                                   path_uids[s + run_n])) break;
                 /* A uid+1 run can STRADDLE A WORD BOUNDARY (the live-trace
                  * block below documents the same thing: "a run straddling a
                  * word boundary - e.g. */
                 if (silence_n > 0
                     && hp_word_idx[s + run_n] != hp_word_idx[s + run_n - 1])
                     break;
-                spfy_unit_record_t rn, rp;
-                if (spfy_unit_record_get(&v->units, v_next, &rn) != SPFY_OK) break;
-                if (spfy_unit_record_get(&v->units, v_prev, &rp) != SPFY_OK) break;
-                /* Sanity: uid+1 should always imply same file_idx and
-                 * contiguous local_pos in a well-formed VDB. */
-                if (rn.file_idx != rp.file_idx) break;
-                if (rn.local_pos < rp.local_pos
-                    || rn.local_pos > rp.local_pos + rp.dur_like + 64u) break;
+                if (s2m_pr_cut(phrase_idx, hp_word_idx, s + run_n - 1,
+                               s + run_n))
+                    break;
                 ++run_n;
             }
         }
@@ -7907,13 +10133,33 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
                                    hp_to_post, path_uids, hp_durt_q,
                                    hp_rate_pct, ctx_to_ms, &rate_factor,
                                    s, run_n));
+            s2m_ap_note(v, phrase_idx, path_uids, s, run_n, run_out_start);
+            s2m_warp_t s2m_w;
+            const s2m_warp_t *s2m_sw = NULL;
+            int s2m_ts = 0;
+            if (s2m_pr_cov(phrase_idx, s) && !extra_n && !n_run_pau) {
+                const uint32_t (*cx)[5] = (const uint32_t (*)[5])slice_ctx.ctx;
+                s2m_sw = s2m_warp_prep(v, phrase_idx, cx, hp_to_post,
+                                       path_uids, s, run_n, &s2m_w);
+                size_t pn = s2m_plan(v, phrase_idx, cx, hp_to_post, path_uids,
+                                     hp_word_idx, n_slots, s, run_n, plan,
+                                     plan_n, SPFY_RATE_PLAN_MAX,
+                                     (s2m_sw && !plan_n) ? &s2m_w.stretch
+                                                         : NULL);
+                if (pn && !plan_n && !s2m_sw) {
+                    spfy_wsola_set_unit_plan(&ws, plan, pn);
+                    spfy_wsola_set_time_scale(&ws, 1);
+                    s2m_ts = 1;
+                }
+            }
             rc = append_recording_span(&ws, r1.file_idx, r1.local_pos,
                                        span, &v->feat, &v->vdb, &v->lookup, align,
                                        prev_f0_end, r1.f0_start,
                                        v->vdb.sample_rate, vol_gain,
                                        &pros, &(unit_ref_t){ path_uids[s],
                                              emit_n, nom_pos },
-                                       run_pau, n_run_pau);
+                                       run_pau, n_run_pau, s2m_sw);
+            if (s2m_ts) spfy_wsola_set_time_scale(&ws, rate_armed);
             /*  is stack memory in this block: drop the streamer's
              * reference before it goes out of scope. */
             spfy_wsola_set_unit_plan(&ws, NULL, 0);
@@ -8020,12 +10266,33 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
                                        hp_rate_pct, ctx_to_ms, &rate_factor,
                                        s, 1u));
             }
+            s2m_ap_note(v, phrase_idx, path_uids, s, 1u,
+                        sink->n_samples_written);
+            s2m_warp_t s2m_w;
+            const s2m_warp_t *s2m_sw = NULL;
+            int s2m_ts = 0;
+            if (s2m_pr_cov(phrase_idx, s) && !n_one_pau) {
+                const uint32_t (*cx)[5] = (const uint32_t (*)[5])slice_ctx.ctx;
+                s2m_sw = s2m_warp_prep(v, phrase_idx, cx, hp_to_post,
+                                       path_uids, s, 1u, &s2m_w);
+                size_t pn = s2m_plan(v, phrase_idx, cx, hp_to_post, path_uids,
+                                     hp_word_idx, n_slots, s, 1u, plan1,
+                                     plan1_n, 1u,
+                                     (s2m_sw && !plan1_n) ? &s2m_w.stretch
+                                                          : NULL);
+                if (pn && !plan1_n && !s2m_sw) {
+                    spfy_wsola_set_unit_plan(&ws, plan1, pn);
+                    spfy_wsola_set_time_scale(&ws, 1);
+                    s2m_ts = 1;
+                }
+            }
             rc = append_recording_span(&ws, r1.file_idx, r1.local_pos,
                                        r1.dur_like, &v->feat, &v->vdb, &v->lookup, align,
                                        prev_f0_end, r1.f0_start,
                                        v->vdb.sample_rate, vol_gain,
                                        &pros, &(unit_ref_t){ u, 1u, nom_pos },
-                                       &one_pau, n_one_pau);
+                                       &one_pau, n_one_pau, s2m_sw);
+            if (s2m_ts) spfy_wsola_set_time_scale(&ws, rate_armed);
             spfy_wsola_set_unit_plan(&ws, NULL, 0);
             if (rc != SPFY_OK) { free(path_uids); goto fail; }
             ++played; prev_have = 1;
@@ -8224,6 +10491,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
     }
 
     rc = spfy_wsola_flush(&ws);
+    if (sink) s2m_ap_apply(sink, sink->sample_rate, dsp_spans, dsp_spans_n);
 
     /* Hand the sink its DSP plan. AFTER the flush, so the last span covers
      * WSOLA's own tail, and before close(), which is where it is applied. */
@@ -8257,6 +10525,8 @@ cleanup:
     /* Undo a `\s4m` before returning, on EVERY exit path -- there are no
      * early returns in this function, so this label is the only way out. */
     if (s4_scoped) spfy4_env_restore(&s4_scope);
+    if (s2m_scoped) s2m_scope_leave(&s2m_scope);
+    free(s2r_buf);
     free(split_buf);
     if (vslots) {
         for (uint32_t i = 0; i < n_slots; ++i) {
@@ -8643,6 +10913,12 @@ int main(int argc, char **argv)
                 s4_flag = 1;
             } else if (strcmp(a, "--no-s4") == 0) {
                 s4_flag = -1;
+            } else if (strcmp(a, "--s2m") == 0 || strcmp(a, "-2") == 0) {
+                g_s2m_forbidden = 0;
+                s2m_env_set("1");
+            } else if (strcmp(a, "--no-s2m") == 0) {
+                g_s2m_forbidden = 1;
+                s2m_env_set("0");
             } else if (strcmp(a, "--16k") == 0) {
                 want_16k = 1;
             } else if (strcmp(a, "-f") == 0 || strcmp(a, "--file") == 0) {
@@ -8832,6 +11108,15 @@ int main(int argc, char **argv)
             "                      override it; see SPFY4_* near the top of\n"
             "                      spfy_synth.c for the values.\n"
             "      --no-s4         force the mode off, ignoring SPFY_4_MODE\n"
+            "  -2, --s2m           Speechify 2 mode: the voice's learned 2.1.5\n"
+            "                      selector, <name>.s215 beside the VIN\n"
+            "                      (SPFY_2_MODE=1). A voice without that file\n"
+            "                      says so and is spoken by the 3.0.5 selector.\n"
+            "                      On by itself when the voice folder holds a\n"
+            "                      .s2m-enable file, as in SAPI; a leading\n"
+            "                      `\\!s2m` turns it on for one utterance.\n"
+            "      --no-s2m        force the mode off: ignores .s2m-enable and\n"
+            "                      `\\!s2m` (SPFY_2_MODE=0 ignores .s2m-enable)\n"
             "      --16k           use 16 kHz output (default: 8 kHz). The\n"
             "                      <voice> form loads <voice>16.vdb instead of\n"
             "                      <voice>8.vdb (SPFY_16K=1 does the same);\n"
@@ -8908,8 +11193,15 @@ int main(int argc, char **argv)
         out_wav  = argv[i++];
     }
 
+    /* Speechify 2 mode from the voice folder, as the SAPI shims read it:
+     * .s2m-enable beside the VIN turns it on unless SPFY_2_MODE, --s2m or
+     * --no-s2m already decided. */
+    if (!g_s2m_forbidden && !spfy_env("SPFY_2_MODE") && s2m_enable_file(vin_path))
+        s2m_env_set("1");
+
     /* Speechify 4 mode. */
     spfy4_note_vdb_path(vdb_path);
+    spfy_s2m_note_vin(vin_path);
     spfy4_mode_apply(vdb_path, s4_flag);
 
     if (short_form) {
@@ -8960,6 +11252,23 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    /* SPFY_S2M_ERROR_FILE (the 64-bit SAPI shim sets it): a Speechify 2 mode
+     * model problem is written there, nothing is spoken, exit code 3. */
+    {
+        const char *ef = spfy_env("SPFY_S2M_ERROR_FILE");
+        const char *me = (ef && *ef) ? spfy_s2m_model_error(&voice, text) : NULL;
+        if (me) {
+            FILE *fp = fopen(ef, "wb");
+            if (fp) {
+                fputs(me, fp);
+                fclose(fp);
+            }
+            fprintf(stderr, "%s: Speechify 2 mode: %s; nothing is spoken\n", argv[0], me);
+            spfy_voice_free(&voice);
+            free(file_text);
+            return 3;
+        }
+    }
 
     /* [live-trace] Route the NDJSON event stream to stdout when
      * --trace-stream was given. */

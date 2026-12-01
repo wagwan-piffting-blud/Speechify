@@ -38,7 +38,10 @@ extern "C" {
 #endif
 
 #define SPFY_UPD_MAX_VOICES   64
-#define SPFY_UPD_MAX_FILES     8
+/* A voice lists up to 8 files today (trio, pitch marks, 16 kHz bank, the
+ * Speechify 2 model and its phrase rules).
+ * Builds from before 2026-11-22 stop reading at 8 and check only those. */
+#define SPFY_UPD_MAX_FILES    16
 #define SPFY_UPD_DEFAULT_DAYS  7
 
 /* ---------------------------------------------------------------- state */

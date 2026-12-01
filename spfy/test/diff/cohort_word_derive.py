@@ -2,10 +2,10 @@
 """Derive the trigger word for each cohort record.
 
 Inputs:
-  --cohort   c:/tmp/03-09-cohort-9a.jsonl   (or any cohort JSONL)
+  --cohort   /home/wags/ctmp/03-09-cohort-9a.jsonl   (or any cohort JSONL)
   --corpus   spfy/test/oracle/corpus.jsonl
   --dumpwav  bin/spfy_dumpwav.exe
-  --out      c:/tmp/03-09-cohort-words.jsonl
+  --out      /home/wags/ctmp/03-09-cohort-words.jsonl
 
 Behaviour: for each record, runs `dumpwav --g2p "<token>"` for every
 word-token in the corpus entry's `text` field, building a cumulative

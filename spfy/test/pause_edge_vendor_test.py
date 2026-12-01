@@ -50,11 +50,11 @@ def load(p):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", default=r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe")
-    ap.add_argument("--vendor", default=str(REPO / "bin" / "spfy_dumpwav.exe"))
+    ap.add_argument("--exe", default=r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth")
+    ap.add_argument("--vendor", default=str(REPO / "bin" / "spfy_dumpwav"))
     args = ap.parse_args()
     tmp = Path(tempfile.mkdtemp(prefix="pauedge_"))
-    env = dict(os.environ, SPFY_NO_UPDATE_CHECK="1")
+    env = dict(os.environ, SPFY_NO_UPDATE_CHECK="1", SPFY_2_MODE="0")
     failed = 0
     for name, text, kind in CASES:
         v, s = tmp / f"v_{name}.wav", tmp / f"s_{name}.wav"

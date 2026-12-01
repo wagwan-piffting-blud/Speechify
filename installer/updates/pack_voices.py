@@ -2,7 +2,7 @@
 """Pack every shipped voice into a downloadable .zip and emit the catalog the
 update manifest is built from.
 
-    python installer/updates/pack_voices.py --out C:\\tmp\\spfy_voice_dist
+    python installer/updates/pack_voices.py --out /home/wags/ctmp/spfy_voice_dist
 
 Why per VOICE and not per language: a language bundle makes every rebuild of
 one in-house voice a 383 MB download for en-US. Per voice it is 101 MB for the
@@ -74,15 +74,69 @@ def voice_members(d, vid):
     """(hashed, extra) -- what identifies the voice, and what merely ships
     beside it.
 
-    ⚠ `<vid>8.vdb` by name, never a glob: en-US/tom also holds tom16.vdb,
-    which is 237 MB, is gitignored, and is not what any shipped voice loads.
+    Every name is spelled out, never globbed, so a stray file in a voice
+    folder cannot ship. The optional members are hashed because each one
+    changes what the voice says: the pitch marks (Speechify 4 mode will not
+    start without them), the 16 kHz bank (`--16k`, and SAPI when Speechify 2
+    mode is on), the Speechify 2 mode model (`<id>.s215`: the mode is that
+    model, and refuses to speak without it) and, with a model, its phrase
+    rules (`<id>.s2r`, which the engine applies only when the model speaks).
+    `.s2m-enable` is deliberately absent: whether the mode is on by default
+    is the user's switch, not part of the voice. The old mode tables
+    (.s2m .s2x .s2p .apat) are not packed: the engine no longer reads them.
+
+    ⚠ The 16 kHz banks and the models are over GitHub's 100 MiB per-file
+    limit (tom16.vdb 163 MiB, crysmara.s215 320 MiB) and live in Git LFS. A
+    checkout made without LFS holds a ~130-byte pointer file in their place,
+    which here counts as "not in this tree" (present). main() never repacks
+    a voice whose published entry lists a member this tree lacks (see
+    absent_members), so a runner either checks out with `lfs: true` and packs
+    the whole voice, or carries the published zip forward.
     """
     hashed = [d / f"{vid}.vin", d / f"{vid}8.vdb", d / f"{vid}.vcf"]
-    for pm in (d / f"{vid}8.pmindex", d / f"{vid}8.pmdata"):
-        if pm.is_file():
-            hashed.append(pm)          # Speechify 4 mode will not start without them
+    hashed += [p for p in optional_members(d, vid) if present(p)]
     extra = [p for p in (d / f"{vid}8.xml", d / "README.md") if p.is_file()]
     return hashed, extra
+
+
+LFS_POINTER = b"version https://git-lfs.github.com/spec/"
+
+
+def present(p):
+    """The file itself is here: it exists and is not a Git LFS pointer."""
+    p = Path(p)
+    if not p.is_file():
+        return False
+    if p.stat().st_size > 1024:
+        return True
+    with open(p, "rb") as fp:
+        return not fp.read(len(LFS_POINTER)) == LFS_POINTER
+
+
+def optional_members(d, vid):
+    opt = [d / f"{vid}8.pmindex", d / f"{vid}8.pmdata", d / f"{vid}16.vdb",
+           d / f"{vid}.s215"]
+    if present(d / f"{vid}.s215"):
+        opt.append(d / f"{vid}.s2r")
+    return opt
+
+
+def absent_members(d, vid, ref):
+    """Files the already-published entry `ref` lists, that are still part of
+    a voice, and that this tree does not hold. Non-empty means this machine
+    can only pack a lesser copy of the voice (a CI runner without the
+    16 kHz bank or model, which are Git LFS files), so it must not pack it.
+
+    A name that is no longer a member (a retired .s2m table) is not counted:
+    dropping it is a real change to the voice, not a missing file. The phrase
+    rules count only while the entry also lists a model.
+    """
+    listed = {f.get("name") for f in (ref or {}).get("files", [])}
+    names = {f"{vid}.vin", f"{vid}8.vdb", f"{vid}.vcf", f"{vid}8.pmindex",
+             f"{vid}8.pmdata", f"{vid}16.vdb", f"{vid}.s215"}
+    if f"{vid}.s215" in listed:
+        names.add(f"{vid}.s2r")
+    return sorted(n for n in listed & names if not present(d / n))
 
 
 def write_voice_json(d, entry, hashed):
@@ -237,6 +291,23 @@ def pack_all_bundle(out, version, voices, external_zips):
             "voices": sorted(included)}
 
 
+ASSET_LIMIT = 2 * 1024 ** 3
+
+
+def over_asset_limit(out, built, what):
+    """GitHub refuses a release asset of 2 GiB or more, and it does so at
+    upload time, after everything else was packed. A bundle that large is
+    removed here and the published one kept."""
+    if built["zip_bytes"] < ASSET_LIMIT:
+        return False
+    (Path(out) / built["zip"]).unlink(missing_ok=True)
+    print(f"  ! {what}: {built['zip']} is {built['zip_bytes'] / 1024 ** 3:.2f} "
+          f"GiB, over GitHub's 2 GiB release-asset limit. NOT published; "
+          f"keeping the one already there.")
+    print(f"::warning title=Bundle too large::{what} is over 2 GiB and was not published")
+    return True
+
+
 def discover(root, only):
     """The repo convention, same as stage_voices.py: <lang>/<id>/<id>.vin +
     <id>8.vdb + <id>.vcf. A voice appears here by existing."""
@@ -268,6 +339,7 @@ def discover(root, only):
                 "display": over.get("display") or display_name(params, vid),
                 "notify": bool(over.get("notify", True)),
                 "prev_version": over.get("version", ""),
+                "stamped_files": over.get("files", []),
             })
     return found
 
@@ -309,6 +381,11 @@ def main():
                          "commit the result and upload the zip once")
     ap.add_argument("--no-external", action="store_true",
                     help="ignore external_voices.json entirely")
+    ap.add_argument("--list-carried", action="store_true",
+                    help="pack nothing: print the zip name of every voice this "
+                         "tree cannot pack (source absent, or lacking a file "
+                         "its published entry lists), one per line. CI fetches "
+                         "those zips for --all-bundle")
     args = ap.parse_args()
 
     version = args.version or datetime.now(timezone.utc).strftime("%Y.%m.%d")
@@ -341,6 +418,69 @@ def main():
                     prev[e["id"]] = e
         except ValueError:
             pass
+
+    # A voice this tree holds only in part is not packed here. The 16 kHz
+    # banks and the Speechify 2 models are Git LFS files (pointers on a runner),
+    # so on a CI runner a voice published WITH them would otherwise be
+    # repacked WITHOUT them and replace the complete one in the catalog.
+    # --force does not override this: it cannot make the files appear.
+    published = {e["id"]: e for e in prev_doc.get("voices", []) if "id" in e}
+    ext_by_id = {e["id"]: e for e in ext_doc.get("voices", []) if "id" in e}
+    #
+    # The voice's own committed voice.json is the third witness, for a voice
+    # packed locally but not yet published or recorded as external: there is
+    # then nothing to carry forward, so it is left out, loudly.
+    #
+    # First of all, though, the tree speaks for itself: a member that is here
+    # only as a Git LFS pointer (a checkout made without `lfs: true`) makes
+    # the voice incomplete whether or not anything else has heard of it.
+    carried, left_out = {}, set()
+    for v in voices:
+        vid = v["id"]
+        d = Path(v["dir"])
+        known = ext_by_id.get(vid) or published.get(vid)
+        where = "this checkout has only Git LFS pointers for"
+        gone = sorted(n for n in (f"{vid}16.vdb", f"{vid}.s215")
+                      if (d / n).is_file() and not present(d / n))
+        if not gone:
+            for where, ref in (
+                    ("external_voices.json lists", ext_by_id.get(vid)),
+                    ("the published catalog lists", published.get(vid)),
+                    ("its voice.json lists", {"files": v["stamped_files"]})):
+                gone = absent_members(d, vid, ref)
+                if gone:
+                    break
+            else:
+                continue
+        if known and known.get("zip"):
+            carried[vid] = known
+            if not args.list_carried:
+                print(f"  ~ {v['lang']}/{vid}: {where} "
+                      f"{', '.join(gone)}, not in this tree -- NOT repacked, "
+                      f"{known['zip']} ({known.get('version', '?')}) carried "
+                      f"forward")
+        else:
+            left_out.add(vid)
+            if not args.list_carried:
+                print(f"  ! {v['lang']}/{vid}: {where} "
+                      f"{', '.join(gone)}, not in this tree, and no published "
+                      f"zip exists to carry forward -- NOT packed. Pack it "
+                      f"where the files are (a checkout with Git LFS).")
+                print(f"::warning title=Voice left out::{vid} is incomplete "
+                      f"in this tree and has no published zip")
+    incomplete_langs = {v["lang"] for v in voices
+                        if v["id"] in carried or v["id"] in left_out}
+    voices = [v for v in voices
+              if v["id"] not in carried and v["id"] not in left_out]
+
+    if args.list_carried:
+        on_disk = {v["id"] for v in voices}
+        names = {ref.get("zip") for ref in carried.values()}
+        names |= {e.get("zip") for e in ext_doc.get("voices", [])
+                  if e.get("id") not in on_disk}
+        for z in sorted(n for n in names if n):
+            print(z)
+        return 0
 
     jobs, reused = [], []
     for v in voices:
@@ -385,6 +525,11 @@ def main():
     # array wholesale -- so an unmerged subset here would quietly remove every
     # other voice from update.json and stop notifying anyone about them.
     have = {e["id"] for e in entries}
+    absent_ext_langs = set(incomplete_langs)
+    for vid, ref in sorted(carried.items()):
+        entries.append(ref)
+        have.add(vid)
+        absent_ext_langs.add(ref.get("lang", ""))
     if only:
         for vid, old in sorted(prev.items()):
             if vid not in have:
@@ -397,7 +542,6 @@ def main():
     # Externals LAST, and only for ids nothing else supplied, so a voice that
     # has since been committed wins over its stale external entry. Not filtered
     # by --voices, for the same reason as above.
-    absent_ext_langs = set()
     for e in ext_doc.get("voices", []):
         if e.get("id") in have:
             continue
@@ -450,6 +594,8 @@ def main():
             with ProcessPoolExecutor(max_workers=len(bjobs)) as ex:
                 for f in as_completed([ex.submit(pack_bundle, j) for j in bjobs]):
                     b = f.result()
+                    if over_asset_limit(out, b, f"bundle {b['lang']}"):
+                        continue
                     by_bundle[b["lang"]] = b
                     print(f"  + bundle {b['lang']}: {b['zip']} "
                           f"({b['zip_bytes'] / 1048576:.0f} MB)")
@@ -468,6 +614,14 @@ def main():
                   f"recorded: {', '.join(sorted(missing))}", file=sys.stderr)
         if keep:
             langs = {e["lang"] for e in keep}
+            # Entries already recorded for OTHER voices stay: recording one
+            # more external voice must not drop Paulina.
+            ids = {e["id"] for e in keep}
+            keep = keep + [e for e in ext_doc.get("voices", [])
+                           if e.get("id") not in ids]
+            keep.sort(key=lambda e: (e.get("lang", ""), e["id"]))
+            old_bundles = [b for b in ext_doc.get("bundles", [])
+                           if b.get("lang") not in langs]
             EXTERNAL.write_text(json.dumps({
                 "schema": 1,
                 "_comment": "Voices whose payload is published as a release "
@@ -481,7 +635,9 @@ def main():
                             "the voices release once. No git-lfs involved: "
                             "release assets are not git objects.",
                 "voices": keep,
-                "bundles": [b for b in bundles if b.get("lang") in langs],
+                "bundles": sorted(
+                    [b for b in bundles if b.get("lang") in langs] + old_bundles,
+                    key=lambda b: b.get("lang", "")),
             }, indent=2) + "\n", encoding="utf-8")
             print(f"wrote {EXTERNAL} ({', '.join(e['id'] for e in keep)})")
 
@@ -505,15 +661,16 @@ def main():
                     z = ezd / e.get("zip", "")
                     if e.get("zip") and z.is_file():
                         ext_zips.setdefault(e["id"], z)
-            # `voices` holds what is ON DISK; externals are absent from it, so
-            # add a dir-less stub for each so pack_all_bundle can look them up
-            # in ext_zips and fail loudly if one is missing.
+            # `voices` holds what this tree can pack; externals and the voices
+            # carried forward are absent from it, so add a dir-less stub for
+            # each so pack_all_bundle can look them up in ext_zips and fail
+            # loudly if one is missing.
             on_disk = {v["id"] for v in voices}
             want = list(voices) + [
                 {"id": e["id"], "lang": e["lang"], "dir": None}
-                for e in ext_doc.get("voices", []) if e["id"] not in on_disk]
+                for e in entries if e["id"] not in on_disk]
             built = pack_all_bundle(out, version, want, ext_zips)
-            if built:
+            if built and not over_asset_limit(out, built, "all-voices"):
                 all_bundle = built
                 print(f"  + all-voices: {built['zip']} "
                       f"({built['zip_bytes'] / 1048576:.0f} MB, "

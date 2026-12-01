@@ -205,5 +205,5 @@ TEST SENTENCE: And now a look at weather conditions at 9 P.M. Wichita was cloudy
 
 USAGE:
 
-python patch_f0tr.py --vin "en-US\aimara\aimara.vin" --output "en-US\aimara\aimara_mod.vin" --scale 1.0 --expand 6.0
+python3 patch_f0tr.py --vin "en-US/aimara/aimara.vin" --output "en-US/aimara/aimara_mod.vin" --scale 1.0 --expand 6.0
 """

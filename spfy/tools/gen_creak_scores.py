@@ -48,7 +48,7 @@ SUB_RATIO = 0.6
 CTX = int(0.020 * SR)
 H1H2_MIN_PERIODS = 3.5
 FEATS = ("low", "sub", "unv", "h1h2", "hnr")
-# ⚠ Only H1-H2 is weighted. Measured 2026-09-28 (C:\tmp\spfy2\creak_control.py,
+# ⚠ Only H1-H2 is weighted. Measured 2026-09-28 (/home/wags/ctmp/spfy2/creak_control.py,
 # 2,492 paired sentence-final vowels, 2.1.5 vs vendor tom, same word): 2.1.5 is
 # MORE PRESSED (H1-H2 -3.7 dB, 75% of pairs, p=2e-224) but has LESS low-f0
 # creak than vendor (<70 Hz 0.64 vs 0.69, subharmonic 0.64 vs 0.72). Weighting
@@ -57,7 +57,7 @@ FEATS = ("low", "sub", "unv", "h1h2", "hnr")
 WEIGHTS = {"low": 0.0, "sub": 0.0, "unv": 0.0, "h1h2": -1.0, "hnr": 0.0}
 VOWELS = {"aa", "ae", "ah", "ao", "aw", "ax", "axr", "ay", "eh", "er", "ey",
           "ih", "ix", "iy", "ow", "oy", "uh", "uw", "ux"}
-DUMP = Path(r"C:\tmp\spfy_build32\src\cli\spfy_dump_voice.exe")
+DUMP = Path(r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_dump_voice")
 
 
 def tracks(x: np.ndarray):

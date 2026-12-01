@@ -45,12 +45,12 @@ top-N pre_dp == actual: 169/179  (94.41%)
 
 ## Re-dump tom_hpclass.bin if lost
 
-```powershell
-& "c:/program files/python312/python.exe" `
-  "spfy/test/oracle/run_frida_capture.py" `
+```sh
+/home/wags/.venvs/speechify/bin/python \
+  spfy/test/oracle/run_frida_capture.py \
   --hook unit_hpclass_dump --filter text_002
 
-python build_hpclass_table.py   # produces tom_hpclass_table.bin in c:/tmp
+python build_hpclass_table.py   # produces tom_hpclass_table.bin in /home/wags/ctmp
 # Then move/rename to ../../data/tom_hpclass.bin
 ```
 

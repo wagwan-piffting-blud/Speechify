@@ -18,7 +18,7 @@ Pluggable predicates (D-10):
   divergence and otherwise returns False.
 
 Subprocess synth (D-11): ``--binary <path>`` swaps the synth executable.
-The default points at the standalone ``c:/tmp/spfy_build/src/cli/spfy_synth.exe``
+The default points at the standalone ``/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth``
 build (see TESTING.md pinned path) which loads VIN+VDB+VCF directly and does
 NOT require Speechify.exe to be running.  ``bin/spfy_dumpwav.exe`` is the
 engine-server alternative and DOES require the server up.  All subprocess
@@ -299,7 +299,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument(
         "--binary",
         type=Path,
-        default=Path("c:/tmp/spfy_build/src/cli/spfy_synth.exe"),
+        default=Path("/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth"),
         help="synth executable (D-11). Default: standalone spfy_synth.exe "
              "(no engine server). Use bin/spfy_dumpwav.exe to drive the "
              "engine instead - REQUIRES Speechify.exe running.",

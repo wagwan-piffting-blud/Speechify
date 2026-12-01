@@ -14,12 +14,20 @@
             <select id="voice-select"></select>
             <span id="voice-info"></span>
         </div>
+        <div id="jump-box">
+            <input id="jump-input" type="text" placeholder="Jump to: recording name, uid:N, id:N, #N, a number, a word"
+                   title="uid:N = unit, id:N = stored file id, #N = position in the vdb index. A bare number shows every reading that exists.">
+            <button id="jump-btn">Go</button>
+            <span id="jump-result"></span>
+        </div>
     </header>
 
     <nav id="tabs">
         <button class="tab active" data-tab="vin-explorer">VIN Explorer</button>
         <button class="tab" data-tab="trees">Trees</button>
         <button class="tab" data-tab="vdb-explorer">VDB Explorer</button>
+        <button class="tab" data-tab="vcf-explorer">VCF</button>
+        <button class="tab" data-tab="voice-files">Voice</button>
         <button class="tab" data-tab="synth-tracer">Synthesis Tracer</button>
         <button class="tab" data-tab="live-tracer">Live Tracer</button>
     </nav>
@@ -35,43 +43,6 @@
                 <section id="chunk-detail">
                     <div id="chunk-info">
                         <p class="placeholder">Select a chunk from the sidebar to inspect it.</p>
-                    </div>
-                    <div id="unit-table-container" style="display:none">
-                        <div class="table-controls">
-                            <label>Phone: <select id="unit-phone-filter"><option value="">All</option></select></label>
-                            <label>File idx: <input id="unit-fidx-filter" type="number" placeholder="any" style="width:60px"></label>
-                            <button id="unit-filter-btn">Filter</button>
-                            <span id="unit-count"></span>
-                        </div>
-                        <div class="table-wrap">
-                            <table id="unit-table" class="sortable">
-                                <thead>
-                                    <tr>
-                                        <th data-sort="number">idx</th><th data-sort="number">uid</th><th data-sort="string">phone</th><th data-sort="number">half</th>
-                                        <th data-sort="string">recording</th><th data-sort="number">lp</th><th data-sort="number">dl</th>
-                                        <th data-sort="number">f0s</th><th data-sort="number">f0m</th><th data-sort="number">f0e</th>
-                                        <th>play</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="unit-tbody"></tbody>
-                            </table>
-                        </div>
-                        <div class="pagination">
-                            <button id="unit-prev">Prev</button>
-                            <span id="unit-page-info"></span>
-                            <button id="unit-next">Next</button>
-                        </div>
-                    </div>
-                    <!-- Hash lookup widget -->
-                    <div id="hash-widget" style="display:none">
-                        <h3>Join Cost Hash Lookup</h3>
-                        <div id="hash-stats"></div>
-                        <div class="inline-form">
-                            <label>Left UID: <input id="hash-left" type="number" style="width:80px"></label>
-                            <label>Right UID: <input id="hash-right" type="number" style="width:80px"></label>
-                            <button id="hash-lookup-btn">Lookup</button>
-                            <span id="hash-result"></span>
-                        </div>
                     </div>
                 </section>
             </div>
@@ -95,12 +66,16 @@
             <div class="vdb-layout">
                 <aside id="rec-sidebar">
                     <h3>Recordings</h3>
-                    <input id="rec-search" type="text" placeholder="Search recordings or words...">
+                    <input id="rec-search" type="text" placeholder="name, uid:N, id:N, #N, number, word..."
+                           title="part of a name; uid:N = the recording holding unit N; id:N = stored file id; #N = position in the vdb index; a word or syllable">
+                    <select id="vdb-file" title="which audio file of the voice to show and play"></select>
                     <div class="rec-sort-controls">
                         <span style="font-size:10px;color:var(--text-dim)">Sort:</span>
-                        <button class="sort-btn active" data-sort="name">Name</button>
-                        <button class="sort-btn" data-sort="duration">Duration</button>
-                        <button class="sort-btn" data-sort="index">Index</button>
+                        <button class="sort-btn active" data-sort="name" data-label="Name">Name</button>
+                        <button class="sort-btn" data-sort="duration" data-label="Duration">Duration</button>
+                        <button class="sort-btn" data-sort="index" data-label="Index">Index</button>
+                        <button class="sort-btn" data-sort="id" data-label="Id">Id</button>
+                        <button class="sort-btn" data-sort="holes" data-label="Cuts">Cuts</button>
                     </div>
                     <ul id="rec-list"></ul>
                     <div class="pagination">
@@ -117,8 +92,19 @@
                         <canvas id="waveform-canvas" width="900" height="200"></canvas>
                     </div>
                     <div id="rec-audio"></div>
+                    <div id="rec-tokens"></div>
                 </section>
             </div>
+        </div>
+
+        <!-- VCF: the voice's selector weights and cost matrices -->
+        <div id="vcf-explorer" class="tab-content">
+            <div id="vcf-body" class="page-body"><p class="placeholder">Loading...</p></div>
+        </div>
+
+        <!-- Voice: what the folder holds -->
+        <div id="voice-files" class="tab-content">
+            <div id="voice-files-body" class="page-body"><p class="placeholder">Loading...</p></div>
         </div>
 
         <!-- Tab 4: Synthesis Tracer -->
@@ -127,7 +113,7 @@
                 <input id="synth-text" type="text" placeholder="Enter text to synthesize..."
                        value="The weather today will be partly cloudy.">
                 <button id="synth-btn">Synthesize</button>
-                <span id="synth-tracer-status" class="lt-status">Powered by spfy_synth_trace.exe - no Frida needed</span>
+                <span id="synth-tracer-status" class="lt-status">Runs our own engine, spfy</span>
             </div>
             <div id="synth-timeline"></div>
             <div id="synth-audio"></div>
@@ -193,6 +179,7 @@
     <script src="/static/js/app.js"></script>
     <script src="/static/js/vin-explorer.js"></script>
     <script src="/static/js/vdb-explorer.js"></script>
+    <script src="/static/js/voice-pages.js"></script>
     <script src="/static/js/tree-viz.js"></script>
     <script src="/static/js/waveform.js"></script>
     <script src="/static/js/audio-player.js"></script>

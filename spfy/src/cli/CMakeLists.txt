@@ -325,6 +325,10 @@ target_include_directories(spfy_vb_joincost
 )
 target_link_libraries(spfy_vb_joincost PRIVATE spfy_vb spfy_usel spfy_voice spfy_common)
 
+# Repack a pruned join table with the builder's own packer (en-US/crysmara/build_tools/hash_prune.py).
+add_executable(spfy_hash_pack spfy_hash_pack.c)
+target_link_libraries(spfy_hash_pack PRIVATE spfy_vb spfy_usel spfy_voice spfy_common)
+
 # S4 cost identification: score the vendor's own cached pairs with a candidate
 # spectral representation and correlate PER PAIR, with a floor control. This is
 # what separates "the vendor's features" from "features with a similar spread";
@@ -395,6 +399,16 @@ target_include_directories(spfy_vb_ccos
             ${CMAKE_SOURCE_DIR}/src/vb
 )
 target_link_libraries(spfy_vb_ccos PRIVATE spfy_vb spfy_usel spfy_voice spfy_common)
+
+# Score rows with a packed tree model (the learned 2.1.5 selector's models),
+# for checking usel/gbdt.c against LightGBM.
+add_executable(spfy_gbdt_eval spfy_gbdt_eval.c)
+target_link_libraries(spfy_gbdt_eval PRIVATE spfy_usel spfy_voice spfy_common m)
+
+# The learned 2.1.5 selector (usel/s215.c) against reference values from the
+# Python it was built in.
+add_executable(spfy_s215_check spfy_s215_check.c)
+target_link_libraries(spfy_s215_check PRIVATE spfy_usel spfy_voice spfy_common m)
 
 add_executable(spfy_edge_cache spfy_edge_cache.c)
 target_include_directories(spfy_edge_cache

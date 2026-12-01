@@ -1,0 +1,8 @@
+# Speechify-4 reference target phrases — one per line; '#' lines ignored.
+# Matched case/punctuation-insensitively as a substring of [Tom] SRT cues.
+# Pre-seeded with the radar-indicated example. Add your own phrases below;
+# re-run phrase_freq.py then slice_refs.py to pick them up.
+This is a radar indicated threat
+radar indicated
+severe thunderstorm warning
+tornado warning

@@ -7,7 +7,7 @@ deterministic run-to-run diffs.
 
 Why this exists
 ---------------
-The three legacy scripts in c:/tmp/ measured incomparable populations:
+The three legacy scripts in /home/wags/ctmp/ measured incomparable populations:
   - compare_dag.py was capped at 12 phrases AND its oracle dropped anchor
     slots while the synth output expanded them, so positional comparison
     was misaligned.
@@ -43,7 +43,7 @@ and must NOT be set during audits.
 Usage
 -----
   python spfy/test/oracle/master_compare.py \
-      --exe c:/tmp/spfy_build64_handfe/src/cli/spfy_synth.exe \
+      --exe /home/wags/ctmp/spfy_build64_handfe/src/cli/spfy_synth.exe \
       --workers 8
 
 Common flags:
@@ -56,7 +56,7 @@ Common flags:
   --quiet                 suppress per-phrase lines, only print totals
 
 The script does NOT build. It will fail loudly if --exe doesn't exist;
-build first with one of c:/tmp/build32.bat or c:/tmp/build64_handfe.bat
+build first with one of /home/wags/ctmp/build32.bat or /home/wags/ctmp/build64_handfe.bat
 (see RESUME.md).
 """
 
@@ -281,6 +281,7 @@ def run_one(args):
     env["SPFY_SYNTH_DEBUG"]       = "1"
     env["SPFY_DUMP_PATH"]         = "1"
     env["SPFY_FIRST_PHRASE_ONLY"] = "1"
+    env["SPFY_2_MODE"]            = "0"
     # Suppress hosted-FE phrase-merge: audits need utt boundaries preserved.
     env.pop("SPFY_FE_HOST_PHRASE_MERGE", None)
     t0 = time.time()
@@ -549,7 +550,7 @@ def main():
     ap.add_argument("--quiet", action="store_true")
     # Platform-agnostic scratch dir: gettempdir() honours TMPDIR (macOS /
     # Linux) and TEMP/TMP (Windows), falling back to the right OS default.
-    # It used to read TEMP with a literal "c:/tmp" fallback, which silently
+    # It used to read TEMP with a literal "/home/wags/ctmp" fallback, which silently
     # handed every worker an unwritable path on macOS/Linux -- the synth
     # loaded the voice, then failed writing its WAV and exited 1.
     ap.add_argument("--tmpdir", default=tempfile.gettempdir())

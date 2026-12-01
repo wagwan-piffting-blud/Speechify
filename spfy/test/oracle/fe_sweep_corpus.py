@@ -11,11 +11,11 @@ Default batch size 100. ETA at ~6 sec/synth-call on the user's box:
   - 8k unique words / 100 -> 80 batches -> ~8 min serial
   - 4-way shard: ~2 min wall
 
-After this script writes c:/tmp/fe_sweep_corpus.jsonl, the user runs:
+After this script writes /home/wags/ctmp/fe_sweep_corpus.jsonl, the user runs:
 
   1. Start Speechify.exe (server) on Windows
   2. python spfy/test/oracle/run_frida_capture.py --hook fe_tree \
-       --corpus c:/tmp/fe_sweep_corpus.jsonl
+       --corpus /home/wags/ctmp/fe_sweep_corpus.jsonl
   3. python spfy/tools/fe_sweep_aggregate.py
   4. python spfy/tools/baked_fe_to_c.py
   5. (Optionally rebuild and re-run audit_focused.py)

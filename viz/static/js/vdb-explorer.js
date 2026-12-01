@@ -1,222 +1,182 @@
-/* VDB Explorer - recording list + waveform with unit overlays + audio playback */
+/* VDB Explorer - recordings by any key (name, uid:N, id:N, #N, a number, a word), waveform with units, cuts and spans */
 
 let recPage = 0;
 const REC_PER_PAGE = 50;
-let currentRecUnits = null;
 let recSort = 'name';
 let recSortDir = 'asc';
+let currentRec = null;
 
 async function loadVdbExplorer() {
     window._vdbLoaded = true;
+    const vi = await voiceInfo();
+    const sel = document.getElementById('vdb-file');
+    sel.innerHTML = vi.vdbs.map(v => `<option value="${esc(v.file)}" ${v.file === vi.default_vdb ? 'selected' : ''}>${esc(v.file)} · ${v.rate / 1000} kHz ${esc(v.kind)}</option>`).join('');
+    document.getElementById('rec-info').innerHTML = '<p class="placeholder">Select a recording to view its waveform.</p>';
     loadRecordings();
 }
 
-let wordSearchResults = null;
+function vdbParam() {
+    const f = document.getElementById('vdb-file').value;
+    return f ? `vdb=${encodeURIComponent(f)}` : '';
+}
 
 async function loadRecordings() {
-    const q = document.getElementById('rec-search').value || '';
+    const q = document.getElementById('rec-search').value.trim();
     const ul = document.getElementById('rec-list');
-
-    // If query looks like a word (not a recording name pattern), search word index too
-    if (q && !q.includes('_') && q.length >= 2) {
-        try {
-            const wordData = await apiJson(`/api/vin/search_words?q=${encodeURIComponent(q)}`);
-            if (wordData.matches && wordData.matches.length > 0) {
-                wordSearchResults = wordData;
-                renderWordSearchResults(wordData, q);
-                return;
-            }
-        } catch(e) {}
-    }
-
-    wordSearchResults = null;
-
     const data = await apiJson(`/api/vdb/recordings?page=${recPage}&per_page=${REC_PER_PAGE}&q=${encodeURIComponent(q)}&sort=${recSort}&sort_dir=${recSortDir}`);
-
     ul.innerHTML = '';
     data.items.forEach(rec => {
         const li = document.createElement('li');
-        li.innerHTML = `<span>${rec.name}</span><span class="dur">${(rec.duration_ms/1000).toFixed(1)}s</span>`;
+        const cut = rec.n_holes ? `<span class="cut-badge" title="${rec.n_holes} cuts: units were dropped from this recording">✂${rec.n_holes}</span>` : '';
+        li.innerHTML = `<span>${esc(rec.name)}${rec.matched ? `<br><small>${esc(rec.matched)}</small>` : ''}</span>
+            <span class="dur">${cut}${(rec.duration_ms / 1000).toFixed(1)}s</span>`;
         li.dataset.name = rec.name;
-        li.dataset.index = rec.index;
-        li.addEventListener('click', () => selectRecording(rec, li));
+        li.title = `stored id ${rec.file_id ?? '-'} · index position ${rec.index} · ${rec.n_units} units`;
+        li.addEventListener('click', () => selectRecording(rec.name, li, rec.matched_uid));
         ul.appendChild(li);
     });
-
-    const totalPages = Math.ceil(data.total / REC_PER_PAGE);
-    document.getElementById('rec-page-info').textContent =
-        `Page ${data.page + 1} of ${totalPages} (${data.total} recordings)`;
+    const how = { key: 'matched as a key', name: 'name contains', word: 'word / syllable match' }[data.matched_by] || '';
+    const pages = Math.max(1, Math.ceil(data.total / REC_PER_PAGE));
+    document.getElementById('rec-page-info').textContent = `Page ${data.page + 1} of ${pages} (${data.total}${how ? ', ' + how : ''})`;
+    if (data.total === 1 && q) selectRecording(data.items[0].name, ul.firstChild, data.items[0].matched_uid);
 }
 
-function renderWordSearchResults(wordData, query) {
-    const ul = document.getElementById('rec-list');
-    ul.innerHTML = '';
-
-    // Collect all unique recordings from all word matches
-    const recSet = new Map();
-    wordData.matches.forEach(m => {
-        (m.recordings || []).forEach(recName => {
-            if (!recSet.has(recName)) {
-                recSet.set(recName, []);
-            }
-            recSet.get(recName).push(m.word);
-        });
-    });
-
-    // Header showing word matches
-    const header = document.createElement('li');
-    header.style.color = 'var(--accent)';
-    header.style.fontSize = '11px';
-    header.style.padding = '6px 8px';
-    header.style.cursor = 'default';
-    const wordList = wordData.matches.map(m => m.word).slice(0, 10).join(', ');
-    header.innerHTML = `<span>Words: ${wordList}${wordData.matches.length > 10 ? '...' : ''}</span>`;
-    ul.appendChild(header);
-
-    // List recordings
-    recSet.forEach((words, recName) => {
-        const li = document.createElement('li');
-        li.innerHTML = `<span>${recName}<br><small style="color:var(--text-dim)">${words.join(', ')}</small></span>`;
-        li.dataset.name = recName;
-        li.addEventListener('click', async () => {
-            // Fetch recording info and select it
-            const allRecs = await apiJson(`/api/vdb/recordings?q=${encodeURIComponent(recName)}&page=0&per_page=5`);
-            const rec = allRecs.items.find(r => r.name === recName);
-            if (rec) selectRecording(rec, li);
-        });
-        ul.appendChild(li);
-    });
-
-    document.getElementById('rec-page-info').textContent =
-        `${recSet.size} recordings containing "${query}"`;
-}
-
-async function selectRecording(rec, li) {
+async function selectRecording(name, li, highlightUid) {
     document.querySelectorAll('#rec-list li').forEach(l => l.classList.remove('active'));
     if (li) li.classList.add('active');
-
+    AudioMgr.stopAll();
+    const vp = vdbParam();
+    const [rec, wf] = await Promise.all([
+        apiTry(`/api/recording/${encodeURIComponent(name)}?marks=1`),
+        apiTry(`/api/vdb/waveform/${encodeURIComponent(name)}${vp ? '?' + vp : ''}`),
+    ]);
     const info = document.getElementById('rec-info');
-    info.innerHTML = `<h3>${rec.name}</h3>
-        <p>Index: ${rec.index} | Duration: ${(rec.duration_ms/1000).toFixed(2)}s | Size: ${fmtBytes(rec.size)} | Offset: 0x${rec.offset.toString(16)}</p>`;
+    if (rec.error) { info.innerHTML = `<h3>${esc(name)}</h3><p>${esc(rec.error)}</p>`; return; }
+    currentRec = rec;
+    const dur = wf.total_samples ? wf.total_samples / wf.sample_rate : 0;
+    info.innerHTML = `<h3>${esc(rec.name)}</h3>
+        <p>Stored id: ${rec.file_id ?? '–'} | Index position: ${rec.index ?? '–'} | Units: ${rec.uid_first ?? '–'}–${rec.uid_last ?? '–'} (${rec.units.length})
+           | Duration: ${dur.toFixed(2)}s at ${wf.sample_rate ? wf.sample_rate / 1000 : '?'} kHz | Offset: ${rec.offset != null ? '0x' + rec.offset.toString(16) : '–'} | Size: ${rec.size != null ? fmtBytes(rec.size) : '–'}</p>`;
 
-    // Audio player with waveform cursor
     const audioDiv = document.getElementById('rec-audio');
     audioDiv.innerHTML = '';
-    const voice = document.getElementById('voice-select').value || 'tom';
-    const audioUrl = `/api/vdb/audio/${rec.name}.wav?voice=${voice}`;
-
     const audio = document.createElement('audio');
-    audio.src = audioUrl;
+    audio.src = withVoice(`/api/vdb/audio/${encodeURIComponent(rec.name)}.wav${vp ? '?' + vp : ''}`);
     audio.style.display = 'none';
     audioDiv.appendChild(audio);
-
     const pb = document.createElement('button');
-    pb.textContent = '\u25B6 Play';
-    pb.style.marginRight = '8px';
+    pb.textContent = '▶ Play';
     AudioMgr._allBtns.add(pb);
-    pb.addEventListener('click', () => {
-        AudioMgr.playManaged(audio, pb);
-    });
-    audio.addEventListener('ended', () => { pb.textContent = '\u25B6 Play'; });
+    pb.addEventListener('click', () => AudioMgr.playManaged(audio, pb));
+    audio.addEventListener('ended', () => { pb.textContent = '▶ Play'; });
     audioDiv.appendChild(pb);
+    audioDiv.insertAdjacentHTML('beforeend', '<span class="hint" style="margin-left:10px">click the waveform to see the unit under the pointer</span>');
 
-    // Load waveform + unit boundaries + tokens
-    const [wfData, units, tokens] = await Promise.all([
-        apiJson(`/api/vdb/waveform/${rec.name}`),
-        apiJson(`/api/vin/units_for_recording/${rec.name}`),
-        apiJson(`/api/vin/recording_tokens/${rec.name}`)
-    ]);
-
-    currentRecUnits = units;
-    drawWaveformWithUnits(
-        document.getElementById('waveform-canvas'),
-        wfData.samples,
-        wfData.total_samples,
-        units,
-        rec.name,
-        tokens
-    );
-
-    // Now that waveform is drawn, attach playback cursor
-    attachWaveformCursor(audio);
-
-    // Show word/syllable tokens below waveform
-    const tokenDiv = document.getElementById('rec-tokens') || (() => {
-        const d = document.createElement('div');
-        d.id = 'rec-tokens';
-        document.getElementById('rec-detail').appendChild(d);
-        return d;
-    })();
-
-    if (tokens.words.length > 0 || tokens.syllables.length > 0) {
-        let html = '<div class="token-section">';
-        if (tokens.words.length > 0) {
-            html += '<div class="token-group"><span class="token-label">Words:</span>';
-            tokens.words.forEach(w => {
-                html += `<span class="token-word" title="units ${w.span_start}-${w.span_end}">${w.text}</span>`;
-            });
-            html += '</div>';
-        }
-        if (tokens.syllables.length > 0) {
-            html += '<div class="token-group"><span class="token-label">Syllables:</span>';
-            tokens.syllables.forEach(s => {
-                html += `<span class="token-syl" title="units ${s.span_start}-${s.span_end}">${s.text}</span>`;
-            });
-            html += '</div>';
-        }
-        html += '</div>';
-        tokenDiv.innerHTML = html;
+    if (wf.error || !wf.samples) {
+        document.getElementById('waveform-canvas').getContext('2d').clearRect(0, 0, 4000, 400);
+        info.insertAdjacentHTML('beforeend', '<p class="hint">This recording has no audio in the selected file.</p>');
     } else {
-        tokenDiv.innerHTML = '<p style="color:#606068;font-size:11px;margin-top:8px">No word/syllable tokens for this recording.</p>';
+        drawWaveformWithUnits(document.getElementById('waveform-canvas'), wf.samples, wf.total_samples, rec.units, rec.name,
+            { words: rec.words, syllables: rec.syllables }, { sampleRate: wf.sample_rate, holes: rec.holes, highlightUid, marks: rec.pitch_marks });
+        attachWaveformCursor(audio);
     }
+    renderRecDetail(rec, highlightUid);
 }
 
-// Cross-link: called from VIN Explorer when clicking a unit row
-async function showRecordingForUnit(fileIdx, highlightLp) {
+function renderRecDetail(rec, highlightUid) {
+    const box = document.getElementById('rec-tokens');
+    let html = '';
+    if (rec.holes.length) {
+        html += `<h4>Cuts (${rec.holes.length}) — units dropped from this recording</h4><table class="mini"><thead><tr><th>at</th><th>between units</th>
+            <th title="audio kept in the file between the two units">kept</th><th title="what the neighbours remember of the dropped stretch">dropped sounds begin … end</th><th>hear the join</th></tr></thead><tbody>`;
+        rec.holes.forEach(h => {
+            html += `<tr data-a="${h.before_uid}" data-z="${h.after_uid}"><td class="mono">${h.at_ms} ms</td><td class="mono">${uidLink(h.before_uid)} | ${uidLink(h.after_uid)}</td>
+                <td class="mono">${h.gap_ms} ms</td><td class="mono">${h.dropped_start ? esc(h.dropped_start.join(' ')) + ' … ' + esc(h.dropped_end.join(' ')) : 'not stored in this voice version'}</td><td class="play-cell"></td></tr>`;
+        });
+        html += '</tbody></table>';
+    }
+    const spans = (title, items, cls) => items.length ? `<div class="token-group"><span class="token-label">${title}:</span>` +
+        items.map(w => `<span class="${cls}" data-a="${w.span_start}" data-z="${w.span_end}" title="units ${w.span_start}–${w.span_end}, record ${w.seq}">${esc(w.text)}</span>`).join('') + '</div>' : '';
+    html += '<div class="token-section">' + spans('Words', rec.words, 'token-word') + spans('Syllables', rec.syllables, 'token-syl') +
+        (!rec.words.length && !rec.syllables.length ? '<p class="hint">No whole-word or whole-syllable span points into this recording.</p>' : '') + '</div>';
+    html += `<h4>Units (${rec.units.length})</h4><div class="table-wrap" style="max-height:38vh"><table class="sortable"><thead><tr><th data-sort="number">uid</th><th>sound</th><th>half</th>
+        <th data-sort="number">start ms</th><th data-sort="number">ms</th><th>pitch s / m / e</th><th>recorded between</th><th>cont.</th><th>play</th></tr></thead><tbody>`;
+    rec.units.forEach(u => {
+        const ctx = u.ctx ? `${esc(u.ctx[0])} ${esc(u.ctx[1])} _ ${esc(u.ctx[2])} ${esc(u.ctx[3])}` : '';
+        html += `<tr data-uid="${u.uid}" class="${u.after_hole ? 'row-hole' : ''} ${u.uid === highlightUid ? 'row-hit' : ''}"><td class="mono">${uidLink(u.uid)}</td><td>${esc(u.phone)}</td>
+            <td>${u.half_name}${u.parity_differs ? '*' : ''}</td><td class="mono">${u.local_pos}</td><td class="mono">${u.dur}</td>
+            <td class="mono" title="${u.f0_start_hz} / ${u.f0_mid_hz} / ${u.f0_end_hz} Hz (estimate)">${u.f0_start} ${u.f0_mid} ${u.f0_end}</td><td class="mono">${ctx}</td>
+            <td>${u.continues ? '✓' : (u.after_hole ? '✂' : '–')}</td><td class="play-cell"></td></tr>`;
+    });
+    box.innerHTML = html + '</tbody></table></div>';
+    const vp = vdbParam();
+    box.querySelectorAll('tr[data-uid] .play-cell').forEach(td => td.appendChild(playBtn(`/api/vdb/unit_audio/${td.parentElement.dataset.uid}.wav${vp ? '?' + vp : ''}`)));
+    box.querySelectorAll('tr[data-a] .play-cell').forEach(td => {
+        const tr = td.parentElement;
+        td.appendChild(playBtn(`/api/vdb/span_audio/${Math.max(+tr.dataset.a - 5, rec.uid_first)}-${Math.min(+tr.dataset.z + 5, rec.uid_last)}.wav${vp ? '?' + vp : ''}`));
+    });
+    box.querySelectorAll('.token-word, .token-syl').forEach(el => {
+        el.style.cursor = 'pointer';
+        el.addEventListener('click', () => {
+            const b = document.createElement('button');
+            AudioMgr.play(`/api/vdb/span_audio/${el.dataset.a}-${el.dataset.z}.wav${vp ? '?' + vp : ''}`, b);
+        });
+    });
+    scrollRowIntoWrap(box.querySelector('tr.row-hit'));
+}
+
+// scroll only the table, never the whole panel (that would push the waveform out of view)
+function scrollRowIntoWrap(tr) {
+    const wrap = tr && tr.closest('.table-wrap');
+    if (wrap) wrap.scrollTop = Math.max(0, tr.offsetTop - wrap.clientHeight / 2);
+}
+
+// Cross-links used all over the page
+async function openRecording(name, highlightUid) {
     switchTab('vdb-explorer');
     if (!window._vdbLoaded) await loadVdbExplorer();
-
-    // Get recording info for this file_idx
-    const data = await apiJson(`/api/vdb/recordings?page=0&per_page=1&q=`);
-    // We need to find the recording by index. Fetch all and filter.
-    // Actually, the file_idx maps to the recording index
-    const allRecs = await apiJson(`/api/vdb/recordings?page=${Math.floor(fileIdx / REC_PER_PAGE)}&per_page=${REC_PER_PAGE}`);
-    const rec = allRecs.items.find(r => r.index === fileIdx);
-
-    if (rec) {
-        // Find and highlight in the list
-        const li = document.querySelector(`#rec-list li[data-index="${fileIdx}"]`);
-        selectRecording(rec, li);
-    }
+    const li = [...document.querySelectorAll('#rec-list li')].find(l => l.dataset.name === name);
+    selectRecording(name, li || null, highlightUid);
 }
 
-document.getElementById('rec-search').addEventListener('input', () => {
-    recPage = 0;
-    loadRecordings();
-});
+// kept for older callers: a stored file id
+async function showRecordingForUnit(fileIdx) {
+    const d = await apiTry(`/api/resolve?q=${encodeURIComponent('id:' + fileIdx)}`);
+    if (d.matches && d.matches.length) openRecording(d.matches[0].rec_name);
+}
 
-// Sort buttons
+let _recSearchTimer = null;
+document.getElementById('rec-search').addEventListener('input', () => {
+    clearTimeout(_recSearchTimer);
+    _recSearchTimer = setTimeout(() => { recPage = 0; loadRecordings(); }, 220);
+});
+document.getElementById('vdb-file').addEventListener('change', () => { if (currentRec) selectRecording(currentRec.name, document.querySelector('#rec-list li.active')); });
+
 document.querySelectorAll('.sort-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-        const newSort = btn.dataset.sort;
-        if (recSort === newSort) {
-            recSortDir = recSortDir === 'asc' ? 'desc' : 'asc';
-        } else {
-            recSort = newSort;
-            recSortDir = 'asc';
-        }
-        document.querySelectorAll('.sort-btn').forEach(b => b.classList.remove('active'));
+        const s = btn.dataset.sort;
+        if (recSort === s) recSortDir = recSortDir === 'asc' ? 'desc' : 'asc';
+        else { recSort = s; recSortDir = (s === 'holes' || s === 'duration') ? 'desc' : 'asc'; }
+        document.querySelectorAll('.sort-btn').forEach(b => { b.classList.remove('active'); b.textContent = b.dataset.label; });
         btn.classList.add('active');
-        btn.textContent = btn.dataset.sort.charAt(0).toUpperCase() + btn.dataset.sort.slice(1) +
-                          (recSortDir === 'asc' ? ' \u25B2' : ' \u25BC');
+        btn.textContent = btn.dataset.label + (recSortDir === 'asc' ? ' ▲' : ' ▼');
         recPage = 0;
         loadRecordings();
     });
 });
-document.getElementById('rec-prev').addEventListener('click', () => {
-    if (recPage > 0) { recPage--; loadRecordings(); }
-});
-document.getElementById('rec-next').addEventListener('click', () => {
-    recPage++;
-    loadRecordings();
+document.getElementById('rec-prev').addEventListener('click', () => { if (recPage > 0) { recPage--; loadRecordings(); } });
+document.getElementById('rec-next').addEventListener('click', () => { recPage++; loadRecordings(); });
+
+// click on the waveform -> the unit under the pointer
+document.getElementById('waveform-canvas').addEventListener('click', e => {
+    if (!currentRec || !_wfState) return;
+    const r = e.target.getBoundingClientRect();
+    const ms = ((e.clientX - r.left) / r.width) * (_wfState.totalSamples / _wfState.sampleRate) * 1000;
+    const u = currentRec.units.find(x => ms >= x.local_pos && ms < x.local_pos + x.dur);
+    if (!u) return;
+    _wfState.highlightUid = u.uid;
+    _drawFrame(_wfState);
+    const tr = document.querySelector(`#rec-tokens tr[data-uid="${u.uid}"]`);
+    document.querySelectorAll('#rec-tokens tr.row-hit').forEach(x => x.classList.remove('row-hit'));
+    if (tr) { tr.classList.add('row-hit'); scrollRowIntoWrap(tr); }
 });

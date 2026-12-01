@@ -312,6 +312,7 @@ int main(int argc, char **argv)
     const char *rvc_phones = NULL, *rvc_equal_phones = NULL;
     int rvc_anchors_drop = 1;
     int f0_calibrated = 0, f0_join_only = 0, trim_silence = 0, limit = 0;
+    int er_giveback = 0;
     int f0_render_only = 0;
     double f0q_slope = 0.0, f0q_off = 0.0;
     double level_target = 0.0, level_max_gain = 4.0, level_peak = -0.5;
@@ -446,6 +447,7 @@ int main(int argc, char **argv)
         if (!strcmp(a, "--f0-slope") && has) { f0q_slope = atof(argv[++i]); continue; }
         if (!strcmp(a, "--f0-offset") && has) { f0q_off = atof(argv[++i]); continue; }
         if (!strcmp(a, "--trim-silence")) { trim_silence = 1; continue; }
+        if (!strcmp(a, "--er-giveback")) { er_giveback = 1; continue; }
         if (!strcmp(a, "--level-target") && has) { level_target = atof(argv[++i]); continue; }
         if (!strcmp(a, "--level-max-gain") && has) { level_max_gain = atof(argv[++i]); continue; }
         if (!strcmp(a, "--level-peak") && has) { level_peak = atof(argv[++i]); continue; }
@@ -518,6 +520,9 @@ int main(int argc, char **argv)
          * past it and this help text is well over. */
         fprintf(stderr,
             "  --trim-silence   MEASURED HARMFUL on this corpus; off by default\n"
+            "  --er-giveback    where the front end writes one \"er\" and the\n"
+            "                   labels a vowel + R (\"for\"), the er unit takes\n"
+            "                   both intervals; off, the R gets no unit\n"
             "  --level-target D normalise each recording's SPEECH level to D\n"
             "                   dBFS before the u-law encode. jill sits near\n"
             "                   -13.4, tom -11.4, ours -16.9. Off by default,\n"
@@ -826,6 +831,7 @@ int main(int argc, char **argv)
     cfg.f0_calibrated = f0_calibrated;
     cfg.f0_render_only = f0_render_only;
     cfg.trim_silence = trim_silence;
+    cfg.er_giveback = er_giveback;
     cfg.limit = limit;
     cfg.level_target = level_target;
     cfg.level_max_gain = level_max_gain > 0.0 ? level_max_gain : 4.0;
@@ -853,6 +859,9 @@ int main(int argc, char **argv)
                "unpaired beside them (el/en; english_us_arpa has no such "
                "phone, so the unit was the consonant alone)\n",
                corp.n_syllabic_merged);
+    if (corp.n_er_merged)
+        printf("  ⭐ %zu \"er\" unit(s) given the vowel or r the labels hold "
+               "beside them (--er-giveback)\n", corp.n_er_merged);
     if (corp.n_fe_mismatch)
         printf("⛔ %zu recording(s) had a `.fe` that does NOT describe the same "
                "utterance as their `.seg`. Units kept, ANCHORS refused.\n",
@@ -999,7 +1008,10 @@ int main(int argc, char **argv)
      * pipeline would ever flag. */
     char today[16];
     {
-        time_t t = time(NULL);
+        /* SOURCE_DATE_EPOCH (reproducible-builds.org) pins the ICRD date, the
+         * only byte that otherwise differs between two builds of one corpus. */
+        const char *sde = getenv("SOURCE_DATE_EPOCH");
+        time_t t = (sde && *sde) ? (time_t)strtoll(sde, NULL, 10) : time(NULL);
         struct tm *g = gmtime(&t);
         if (!g || !strftime(today, sizeof today, "%Y-%m-%d", g))
             snprintf(today, sizeof today, "1970-01-01");

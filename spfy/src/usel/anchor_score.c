@@ -1053,15 +1053,24 @@ int spfy_hp_innerscorer(const spfy_anchor_voice_t       *av,
         pc2 = (int32_t)(int8_t)u_rec.phone_ctx[2];
         pc3 = (int32_t)(int8_t)u_rec.phone_ctx[3];
     }
+    float cc[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     float ccos4 = 0.0f;
-    if (sl0 >= 0)
-        ccos4 += ccos_cell_signed(av->ccos, (uint32_t)hp_remap, 0, sl0, pc0);
-    if (sl1 >= 0)
-        ccos4 += ccos_cell_signed(av->ccos, (uint32_t)hp_remap, 1, sl1, pc1);
-    if (sl2 >= 0)
-        ccos4 += ccos_cell_signed(av->ccos, (uint32_t)hp_remap, 2, sl2, pc2);
-    if (sl3 >= 0)
-        ccos4 += ccos_cell_signed(av->ccos, (uint32_t)hp_remap, 3, sl3, pc3);
+    if (sl0 >= 0) {
+        cc[0] = ccos_cell_signed(av->ccos, (uint32_t)hp_remap, 0, sl0, pc0);
+        ccos4 += cc[0];
+    }
+    if (sl1 >= 0) {
+        cc[1] = ccos_cell_signed(av->ccos, (uint32_t)hp_remap, 1, sl1, pc1);
+        ccos4 += cc[1];
+    }
+    if (sl2 >= 0) {
+        cc[2] = ccos_cell_signed(av->ccos, (uint32_t)hp_remap, 2, sl2, pc2);
+        ccos4 += cc[2];
+    }
+    if (sl3 >= 0) {
+        cc[3] = ccos_cell_signed(av->ccos, (uint32_t)hp_remap, 3, sl3, pc3);
+        ccos4 += cc[3];
+    }
     ccos4 *= av->w_ccos;
 
     float d_cost = 0.0f;
@@ -1112,11 +1121,23 @@ int spfy_hp_innerscorer(const spfy_anchor_voice_t       *av,
     static int   hc_init = 0;
     if (!hc_init) { hc = spfy_dump_stream("SPFY_HP_COMP_DUMP"); hc_init = 1; }
     if (hc) {
+        int dv = cart && cart->durt_valid, fv = cart && cart->f0tr_valid;
         fprintf(hc,
             "{\"hp_comp\":1,\"uid\":%u,\"total\":%.6f,\"sp\":%.6f,"
-            "\"flag\":%.6f,\"ccos\":%.6f,\"d\":%.6f,\"f0\":%.6f}\n",
+            "\"flag\":%.6f,\"ccos\":%.6f,\"d\":%.6f,\"f0\":%.6f,"
+            "\"spk\":[%.6f,%.6f,%.6f,%.6f,%.6f],\"spt\":[%u,%u,%u,%u,%u],"
+            "\"cc\":[%.6f,%.6f,%.6f,%.6f],\"dm\":%.4f,\"dv\":%.6f,"
+            "\"fm\":%.4f,\"fv\":%.6f,\"vact\":%d}\n",
             uid, (double)*out_cost, (double)sp_cost, (double)flag_cost,
-            (double)ccos4, (double)d_cost, (double)f0_cost);
+            (double)ccos4, (double)d_cost, (double)f0_cost,
+            (double)sp_per_k[0], (double)sp_per_k[1], (double)sp_per_k[2],
+            (double)sp_per_k[3], (double)sp_per_k[4],
+            sp_target->sp[0], sp_target->sp[1], sp_target->sp[2],
+            sp_target->sp[3], sp_target->sp[4],
+            (double)cc[0], (double)cc[1], (double)cc[2], (double)cc[3],
+            dv ? (double)cart->durt_mean : -1.0, dv ? (double)cart->durt_var : 0.0,
+            fv ? (double)cart->f0tr_mean : -1.0, fv ? (double)cart->f0tr_var : 0.0,
+            v_active);
     }
 
     const char *fuid = spfy_env("SPFY_HP_COMP_UID");

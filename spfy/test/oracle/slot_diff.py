@@ -44,7 +44,7 @@ sys.path.insert(0, str(ORACLE))
 import master_spfy_parity as msp        # noqa: E402
 import audio_compare as ac              # noqa: E402
 
-DEFAULT_EXE = Path(r"C:\tmp\spfy_build32\src\cli\spfy_synth.exe")
+DEFAULT_EXE = Path(r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth")
 WORD_RE = re.compile(r"<(\S+)\s+\(([^)]*)\)\s+([^\s,]*),(\d+)\s+\[(.*?)\]\s*>")
 PHONE_RE = re.compile(r"(\.\d+(?:,[^\s]+)?)|([A-Za-z~@][A-Za-z0-9~@]*)\(p\d+\)")
 SP_NAMES = ["sp0", "sp1", "sp2", "sp3", "sp4"]
@@ -85,6 +85,7 @@ def run_ours(voice, text):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SPFY_")}
     env["SPFY_SYNTH_DEBUG"] = "1"
     env["SPFY_DUMP_PATH"] = "1"
+    env["SPFY_2_MODE"] = "0"
     r = subprocess.run(
         [str(voice["exe"]), str(d / f"{voice['name']}.vin"),
          str(d / f"{voice['name']}8.vdb"), str(d / f"{voice['name']}.vcf"),
