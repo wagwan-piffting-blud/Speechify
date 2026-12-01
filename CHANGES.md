@@ -18,6 +18,8 @@
 
   - **AI Craig** - Replaced with MikeCraig, which uses Craig as a base. No model for this voice as there is not enough data to make one with.
 
+- **Update macOS runner to macOS 15.** The macOS runner has been updated to use macOS 15 as the minimum supported version, which is the same as the minimum supported version for the macOS build of spfy. This change was made to ensure that the macOS build of spfy can run on all supported versions of macOS, and to avoid any potential issues with running on older versions of macOS.
+
 ---
 
 ## 2026-10-26
