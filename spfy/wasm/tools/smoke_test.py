@@ -206,6 +206,39 @@ def main():
         do_synth(drv, "Bonjour, je m'appelle Felix.", "Felix")
         results["2_felix"] = "PASS"
 
+        # Speechify 2 selection: only where the manifest offers it from the site
+        # itself (the model is a Git LFS file, so a build without it has no
+        # "s2m" entry; a model hosted off-site is not CI's to depend on).
+        offer = drv.execute_async_script(
+            "const cb = arguments[arguments.length - 1];"
+            "fetch('voices/manifest.json').then(r => r.json()).then(m => {"
+            "  const local = (x) => !!x && x.files.every(f => f.parts.every(p => !/^https?:/i.test(p)));"
+            "  const v = m.voices.find(x => local(x.s2m));"
+            "  cb(v ? {id: v.id, display: v.display, bank16: local(v.bank16)} : null);"
+            "}).catch(() => cb(null));")
+        if offer:
+            vid = offer["id"]
+            print(f"[Phase 4] {offer['display']} - Speechify 2 selection (model fetched on request)")
+            line = "The National Weather Service has issued a tornado warning."
+            Select(drv.find_element(By.ID, "voice-select")).select_by_value(vid)
+            wait_status(drv, "Ready", 180, vid)
+            plain = do_synth(drv, line, f"{vid}/3.0.5")
+            drv.find_element(By.ID, "s2m-toggle").click()
+            wait_status(drv, "Speechify 2 selection on", 300, f"{vid}/model")
+            mode = do_synth(drv, line, f"{vid}/s2m")
+            assert mode != plain, f"the mode synthesised exactly what 3.0.5 did: {mode!r}"
+            results["4_s2m"] = "PASS"
+            if offer["bank16"]:
+                print(f"[Phase 4b] {offer['display']} - 16 kHz bank")
+                drv.find_element(By.ID, "khz-toggle").click()
+                wait_status(drv, "at 16 kHz", 300, f"{vid}/16k")
+                do_synth(drv, line, f"{vid}/s2m16")
+                rate = drv.find_element(By.ID, "meta-rate").text
+                assert "16000" in rate, f"expected 16 kHz audio, page says {rate!r}"
+                results["4b_16k"] = "PASS"
+        else:
+            print("[Phase 4] skipped: no voice offers Speechify 2 selection from this site")
+
         if not args.no_paulina:
             print("[Phase 3a] Paulina - in-page cross-origin fetch (CORS)")
             cors = drv.execute_async_script("""
@@ -253,7 +286,7 @@ def main():
     for k, v in results.items():
         print(f"  {k}: {v}")
     required = ["1_tom", "2_felix"] + ([] if args.no_paulina else ["3a_paulina_cors"])
-    ok = all(results.get(k) == "PASS" for k in required)
+    ok = all(results.get(k) == "PASS" for k in required) and "_error" not in results
     print("\nOVERALL:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

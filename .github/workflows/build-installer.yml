@@ -591,6 +591,15 @@ jobs:
             gui: true
             guiImage: "i386/debian:bookworm"
             guiPlatform: "linux/386"
+            # The ubuntu-26.04 runner's Docker (29.4.2) answers ENOSYS to
+            # socketcall(2) in its default seccomp profile, and Debian's i386
+            # glibc opens every socket through it -- so a 32-bit container
+            # cannot resolve a name and apt dies with "Temporary failure
+            # resolving 'deb.debian.org'" (2026-12-01; reproduced locally with
+            # a profile that denies only socketcall). amd64 containers are not
+            # affected. Drop this once the runner carries a Docker whose
+            # default profile allows socketcall again.
+            guiDockerOpts: "--security-opt seccomp=unconfined"
             timeout: 35
           # GUI measured 1m54s in this exact image, highest glibc reference
           # 2.34 -- inside the 2.36 ceiling with room to spare.
@@ -907,6 +916,7 @@ jobs:
         if: matrix.gui && matrix.guiImage != ''
         run: |
           docker run --rm --platform "${{ matrix.guiPlatform }}" \
+            ${{ matrix.guiDockerOpts }} \
             -v "${GITHUB_WORKSPACE}:/w" -w /w \
             -e SPFY_GUI_OUT=/w/gui-out \
             -e SPFY_MAX_GLIBC=2.36 \

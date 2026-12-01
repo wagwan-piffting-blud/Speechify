@@ -4252,6 +4252,15 @@ static const spfy_s215_t *s215_model(const spfy_voice_t *v)
     return g_s215_state > 0 ? &g_s215_model : NULL;
 }
 
+void spfy_s2m_forget_model(void)
+{
+    if (g_s215_state > 0) spfy_s215_free(&g_s215_model);
+    g_s215_state = 0;
+    g_s215_path[0] = 0;
+    g_s215_err[0] = 0;
+    g_s215_err_said = 0;
+}
+
 /* Said once per model path, when an utterance asked for the model and goes
  * to the 3.0.5 selector without it. */
 static void s215_fallback_note(void)

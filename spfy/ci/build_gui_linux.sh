@@ -51,7 +51,9 @@ install_rust() {   # <host-triple> [extra-target]
 if [ -z "${CROSS}" ]; then
     # ---------------- native ----------------
     echo "=== GUI: apt dependencies (native) ==="
-    apt-get update -qq
+    # Error-Mode=any: a mirror that cannot be reached is an error HERE, not a
+    # warning followed by "Unable to locate package" for everything.
+    apt-get update -qq -o APT::Update::Error-Mode=any
     # shellcheck disable=SC2086
     apt-get install -y --no-install-recommends \
         build-essential curl ca-certificates pkg-config file binutils \
@@ -111,7 +113,7 @@ else
     esac
 
     echo "=== GUI: host tools ==="
-    apt-get update -qq
+    apt-get update -qq -o APT::Update::Error-Mode=any
     # ⚠ build-essential (HOST) as well as the cross toolchain. Cargo builds
     # every proc-macro and build.rs FOR THE HOST even in a cross build, so
     # without a host `cc` the first crate dies with "linker `cc` not found",

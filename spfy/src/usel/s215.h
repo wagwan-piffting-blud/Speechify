@@ -20,8 +20,11 @@
 #define SPFY_S215_NPX   33u
 
 typedef struct {
+    /* the file, mapped where the platform can (only the pages a search
+     * touches are then read) */
     uint8_t *buf;
     size_t   n_buf;
+    int      mapped;
 
     uint32_t n_units, nl, K, LA, EXT, NF, O_BRK, O_PROP, NPROP, n_ucols, n_ac, n_lists;
     uint32_t v2_flags, K_alt, K_prop, M_unlisted, P_unlisted, has_jnet, j_dim;

@@ -31,6 +31,16 @@
                 <label for="text-input">Text</label>
                 <textarea id="text-input" rows="6"
                     placeholder="Type some text to synthesize...">The quick brown fox jumps over the lazy dog.</textarea>
+                <div id="options" class="options" hidden>
+                    <label id="s2m-label" hidden>
+                        <input id="s2m-toggle" type="checkbox" />
+                        <span id="s2m-text">Speechify 2 selection</span>
+                    </label>
+                    <label id="khz-label" hidden>
+                        <input id="khz-toggle" type="checkbox" />
+                        <span id="khz-text">16 kHz audio</span>
+                    </label>
+                </div>
                 <div class="controls">
                     <button id="speak-btn" type="button">Speak</button>
                     <button id="stop-btn" type="button" disabled>Stop</button>

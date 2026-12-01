@@ -18,6 +18,16 @@
  *       one whose VCF names another language re-boots the emulator on that
  *       language's DLL. Tearing the module down is no longer required.
  *
+ *   spfy_wasm_init_khz(dir, prefix, khz)   -> int
+ *       The same with the bank chosen: khz 16 loads <prefix>16.vdb. Same
+ *       voice, other bank = a reload inside this instance.
+ *
+ *   spfy_wasm_s2m_error(const char *text)  -> const char * (NULL = fine)
+ *       Why Speechify 2 mode (`\!s2m`, the model <prefix>.s215 beside the
+ *       VIN) cannot speak this text with the loaded voice. Loads the model.
+ *   spfy_wasm_s2m_refresh()                -> void
+ *       Call after writing the model file into the file system.
+ *
  *   spfy_wasm_free_voice()                 -> void
  *       Drops the loaded voice (frees vin/vdb/vcf state). Same-language
  *       reload path; JS may call it before a fresh init.
@@ -55,6 +65,7 @@ static struct {
     spfy_voice_t  voice;
     int           loaded;
     char          prefix[64]; /* which voice is loaded (e.g. "tom") */
+    int           khz;        /* which bank of it: 8 or 16 */
     int16_t      *pcm;
     size_t        pcm_n;       /* used samples */
     size_t        pcm_cap;     /* allocated samples */
@@ -102,14 +113,18 @@ void spfy_wasm_free_voice(void)
     }
 }
 
+/* khz 16 loads <prefix>16.vdb, anything else <prefix>8.vdb. Unit selection
+ * is the same on either bank; only the audio differs. */
 EMSCRIPTEN_KEEPALIVE
-int spfy_wasm_init(const char *voice_dir, const char *prefix)
+int spfy_wasm_init_khz(const char *voice_dir, const char *prefix, int khz)
 {
     if (!prefix || !*prefix) prefix = "tom";
+    khz = khz == 16 ? 16 : 8;
 
-    /* Same voice already loaded -> no-op. Different voice -> reload. */
+    /* Same voice and bank already loaded -> no-op. Otherwise reload. */
     if (g_state.loaded) {
-        if (strncmp(g_state.prefix, prefix, sizeof g_state.prefix) == 0)
+        if (strncmp(g_state.prefix, prefix, sizeof g_state.prefix) == 0
+            && g_state.khz == khz)
             return SPFY_OK;
         spfy_wasm_free_voice();
     }
@@ -117,7 +132,7 @@ int spfy_wasm_init(const char *voice_dir, const char *prefix)
     char f_vin[80], f_vdb[80], f_vcf[80];
     char p_vin[256], p_vdb[256], p_vcf[256];
     snprintf(f_vin, sizeof f_vin, "%s.vin",  prefix);
-    snprintf(f_vdb, sizeof f_vdb, "%s8.vdb", prefix);
+    snprintf(f_vdb, sizeof f_vdb, "%s%d.vdb", prefix, khz);
     snprintf(f_vcf, sizeof f_vcf, "%s.vcf",  prefix);
     join_path(p_vin, sizeof p_vin, voice_dir, f_vin);
     join_path(p_vdb, sizeof p_vdb, voice_dir, f_vdb);
@@ -147,7 +162,11 @@ int spfy_wasm_init(const char *voice_dir, const char *prefix)
     }
     g_state.sample_rate = g_state.voice.vdb.sample_rate;
     g_state.loaded = 1;
+    g_state.khz = khz;
     snprintf(g_state.prefix, sizeof g_state.prefix, "%s", prefix);
+    /* Speechify 2 mode (`\!s2m`) loads <prefix>.s215 and <prefix>.s2r from
+     * beside the VIN, so the engine has to be told where that is. */
+    spfy_s2m_note_vin(p_vin);
     /* ⚠ REQUIRED for Speechify 4 mode, and easy to miss because nothing here
      * mentions S4. `\!s4m` reaches spfy4_apply_defaults() with no argv to
      * derive from, so it falls back to the path recorded here; without it
@@ -165,6 +184,31 @@ int spfy_wasm_init(const char *voice_dir, const char *prefix)
         g_state.voice.feat.n_entries,
         g_state.sample_rate);
     return SPFY_OK;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int spfy_wasm_init(const char *voice_dir, const char *prefix)
+{
+    return spfy_wasm_init_khz(voice_dir, prefix, 8);
+}
+
+/* Why Speechify 2 mode cannot speak `text` with the loaded voice (no model
+ * in the file system, an unreadable one, one for another voice), or NULL.
+ * The engine itself would fall back to the 3.0.5 selector without a word;
+ * the page asks first and says so. */
+EMSCRIPTEN_KEEPALIVE
+const char *spfy_wasm_s2m_error(const char *text)
+{
+    if (!g_state.loaded || !text) return NULL;
+    return spfy_s2m_model_error(&g_state.voice, text);
+}
+
+/* Call after writing <prefix>.s215 into the file system: the engine remembers
+ * that a model was missing and would not look again by itself. */
+EMSCRIPTEN_KEEPALIVE
+void spfy_wasm_s2m_refresh(void)
+{
+    spfy_s2m_forget_model();
 }
 
 EMSCRIPTEN_KEEPALIVE

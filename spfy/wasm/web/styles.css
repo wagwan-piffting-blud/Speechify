@@ -123,6 +123,22 @@ textarea:focus {
   border-color: var(--accent);
 }
 
+.options {
+  display: flex;
+  gap: .4rem 1.5rem;
+  margin-top: .9rem;
+  flex-wrap: wrap;
+  font-size: .9rem;
+}
+
+.options label {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  margin: 0;
+  cursor: pointer;
+}
+
 .controls {
   display: flex;
   gap: .5rem;

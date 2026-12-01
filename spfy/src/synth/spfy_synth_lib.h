@@ -156,6 +156,11 @@ void spfy_s2m_note_vin(const char *vin);
  * the 3.0.5 selector; a host that would rather refuse asks here first. */
 const char *spfy_s2m_model_error(const spfy_voice_t *v, const char *text);
 
+/* Drop the loaded model and what was learned about its file, so the next
+ * request looks beside the VIN again. For a host whose model file can appear
+ * after the voice was loaded (the web demo downloads it on request). */
+void spfy_s2m_forget_model(void);
+
 int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
                        spfy_wav_writer_t *sink,
                        const spfy_synth_callbacks_t *cb,

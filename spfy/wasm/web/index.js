@@ -57,8 +57,20 @@ const metaBox = $("meta");
 const metaRate = $("meta-rate");
 const metaSamps = $("meta-samples");
 const metaElapsed = $("meta-elapsed");
+const optionsBox = $("options");
+const s2mLabel = $("s2m-label");
+const s2mToggle = $("s2m-toggle");
+const s2mText = $("s2m-text");
+const khzLabel = $("khz-label");
+const khzToggle = $("khz-toggle");
+const khzText = $("khz-text");
 
 const state = {
+    // Add-ons of the loaded voice (manifest keys "s2m" and "bank16"): whether
+    // their files are in this module's FS, and whether the engine holds the
+    // Speechify 2 model.
+    extra: { s2m: false, bank16: false },
+    s2mReady: false,
     manifest: null,
     module: null,        // current emscripten Module instance
     moduleLang: null,    // language its FE DLL was booted for
@@ -97,6 +109,9 @@ async function createModuleForLang(lang) {
 
     state.api = {
         init:       mod.cwrap("spfy_wasm_init",        "number", ["string", "string"]),
+        initKhz:    mod.cwrap("spfy_wasm_init_khz",    "number", ["string", "string", "number"]),
+        s2mError:   mod.cwrap("spfy_wasm_s2m_error",   "string", ["string"]),
+        s2mRefresh: mod.cwrap("spfy_wasm_s2m_refresh", null,     []),
         freeVoice:  mod.cwrap("spfy_wasm_free_voice",  null,     []),
         synth:      mod.cwrap("spfy_wasm_synth",       "number", ["string"]),
         pcmPtr:     mod.cwrap("spfy_wasm_pcm_ptr",     "number", []),
@@ -180,18 +195,25 @@ async function pump(readable, sink) {
 // a single object or a list of <100 MB parts; parts are written back to
 // back so the reassembled file is byte-identical. Returns how many bytes
 // came from the browser cache.
-async function fetchVoiceIntoFS(voice, onProgress) {
+function fetchVoiceIntoFS(voice, onProgress) {
+    return fetchFilesIntoFS(voice, voice.files, voice.totalBytes, onProgress);
+}
+
+// The same for any list of the voice's files (its add-ons use it too).
+async function fetchFilesIntoFS(voice, files, totalBytes, onProgress) {
     const FS = state.module.FS;
     try { FS.mkdir("/voice"); } catch (_) { /* already exists */ }
 
     // A part is normally a filename relative to voices/<dir>/, but may be
     // an absolute URL - that lets an over-100 MB voice be hosted off-Pages
     // (e.g. a GitHub Release asset or CDN) while the rest ship from the site.
-    const partUrl = (part) => /^https?:\/\//i.test(part)
-        ? part
+    // Off-site files are cached "immutable" but rebuilt under the same name,
+    // so their sha goes in the URL to make each build a new cache entry.
+    const partUrl = (f, part) => /^https?:\/\//i.test(part)
+        ? (f.sha ? part + "?v=" + f.sha : part)
         : "voices/" + voice.dir + "/" + part;
 
-    const cached = await Promise.all(voice.files.map((f) =>
+    const cached = await Promise.all(files.map((f) =>
         Promise.all(f.parts.map((_, k) => cachedPart(voice, f, k)))));
 
     // Every download is requested NOW rather than when the previous file
@@ -199,23 +221,23 @@ async function fetchVoiceIntoFS(voice, onProgress) {
     // front overlaps those waits with the transfer in progress. Bodies are
     // still read in order; stream backpressure stops the queued ones from
     // buffering whole.
-    const pending = voice.files.map((f, i) => f.parts.map((part, k) => {
+    const pending = files.map((f, i) => f.parts.map((part, k) => {
         if (cached[i][k]) return null;
-        const p = fetch(partUrl(part));
+        const p = fetch(partUrl(f, part));
         p.catch(() => { /* surfaced when awaited below */ });
         return p;
     }));
 
     let done = 0, fromCache = 0;
-    for (let i = 0; i < voice.files.length; ++i) {
-        const f = voice.files[i];
+    for (let i = 0; i < files.length; ++i) {
+        const f = files[i];
         const stream = FS.open("/voice/" + f.name, "w");
         let pos = 0, fromDisk = false;
         const put = (chunk) => {
             FS.write(stream, chunk, 0, chunk.length, pos);
             pos += chunk.length;
             done += chunk.length;
-            onProgress(done, voice.totalBytes, fromDisk);
+            onProgress(done, totalBytes, fromDisk);
         };
         try {
             for (let k = 0; k < f.parts.length; ++k) {
@@ -293,6 +315,7 @@ async function loadVoice(voiceId) {
 
         state.currentVoice = voice.id;
         state.lastRate = state.api.sampleRate();
+        showOptions(voice);
         const dt = (performance.now() - t0).toFixed(0);
         const src = fromCache >= total ? " from browser cache"
                   : fromCache > 0 ? " (partly cached)" : "";
@@ -306,6 +329,114 @@ async function loadVoice(voiceId) {
     } finally {
         state.loading = false;
         voiceSelect.disabled = false;
+    }
+}
+
+// ---------------------------------------------------------------------
+// Add-ons: Speechify 2 selection (the voice's 2.1.5 model) and 16 kHz audio
+// ---------------------------------------------------------------------
+
+const currentVoice = () => state.manifest.voices.find((v) => v.id === state.currentVoice);
+const paint = () => new Promise((r) => setTimeout(r, 30));
+
+// A fresh module instance holds none of the add-ons, so every voice load
+// starts with both switches off.
+function showOptions(voice) {
+    state.extra = { s2m: false, bank16: false };
+    state.s2mReady = false;
+    s2mToggle.checked = false;
+    khzToggle.checked = false;
+    s2mLabel.hidden = !voice.s2m;
+    khzLabel.hidden = !voice.bank16;
+    if (voice.s2m) {
+        s2mText.textContent = `Speechify 2 selection (2.1.5 model, ${fmtMB(voice.s2m.totalBytes)} MB download)`;
+    }
+    if (voice.bank16) {
+        khzText.textContent = `16 kHz audio (${fmtMB(voice.bank16.totalBytes)} MB download)`;
+    }
+    optionsBox.hidden = !voice.s2m && !voice.bank16;
+}
+
+// Fetch one add-on's files into /voice, once per module instance.
+async function ensureExtra(voice, key, what) {
+    if (state.extra[key]) return false;
+    const ex = voice[key];
+    const total = ex.totalBytes;
+    progressEl.value = 0;
+    await fetchFilesIntoFS(voice, ex.files, total, (dl, _t, fromDisk) => {
+        progressEl.value = total ? (dl / total) * 100 : 0;
+        setStatus(`${fromDisk ? "Loading cached" : "Downloading"} ${what} … `
+                  + `${fmtMB(dl)} / ${fmtMB(total)} MB`);
+    });
+    progressEl.value = 100;
+    state.extra[key] = true;
+    return true;
+}
+
+function optionsBusy(busy) {
+    s2mToggle.disabled = busy;
+    khzToggle.disabled = busy;
+    speakBtn.disabled = busy;
+    voiceSelect.disabled = busy;
+}
+
+async function toggleS2m() {
+    const voice = currentVoice();
+    if (!voice || !voice.s2m || !state.api) return;
+    if (!s2mToggle.checked) {
+        setStatus("Speechify 2 selection off.", "ok");
+        return;
+    }
+    if (state.s2mReady) {
+        setStatus("Speechify 2 selection on.", "ok");
+        return;
+    }
+    optionsBusy(true);
+    try {
+        if (await ensureExtra(voice, "s2m", `${voice.display}'s Speechify 2 model`)) {
+            // The engine remembers a model it once failed to find.
+            state.api.s2mRefresh();
+        }
+        setStatus("Loading the Speechify 2 model …");
+        await paint();
+        const why = state.api.s2mError("\\!s2m x");
+        if (why) throw new Error(`Speechify 2 mode: ${why}`);
+        // The engine holds the model now; the file copy is only weight.
+        for (const f of voice.s2m.files) {
+            if (f.name.endsWith(".s215")) {
+                try { state.module.FS.unlink("/voice/" + f.name); } catch (_) { /* gone already */ }
+            }
+        }
+        state.s2mReady = true;
+        setStatus("Speechify 2 selection on. It works for several seconds per sentence.", "ok");
+    } catch (err) {
+        console.error(err);
+        s2mToggle.checked = false;
+        setStatus(`${err.message || err}`, "error");
+    } finally {
+        optionsBusy(false);
+    }
+}
+
+async function toggleKhz() {
+    const voice = currentVoice();
+    if (!voice || !state.api) return;
+    const want = khzToggle.checked ? 16 : 8;
+    optionsBusy(true);
+    try {
+        if (want === 16) await ensureExtra(voice, "bank16", `${voice.display}'s 16 kHz bank`);
+        setStatus(`Loading ${voice.display} at ${want} kHz …`);
+        await paint();
+        const rc = state.api.initKhz("/voice", voice.prefix, want);
+        if (rc !== 0) throw new Error(`Voice load at ${want} kHz failed (code ${rc}).`);
+        state.lastRate = state.api.sampleRate();
+        setStatus(`${voice.display} at ${want} kHz.`, "ok");
+    } catch (err) {
+        console.error(err);
+        khzToggle.checked = want !== 16;
+        setStatus(`${err.message || err}`, "error");
+    } finally {
+        optionsBusy(false);
     }
 }
 
@@ -382,12 +513,28 @@ function stopPlayback() {
 
 async function speak() {
     if (!state.currentVoice || !state.api) return;
-    const text = textInput.value.trim();
+    let text = textInput.value.trim();
     if (!text) return;
 
     stopPlayback();
     speakBtn.disabled = true;
-    setStatus("Synthesizing…");
+    const s2m = s2mToggle.checked && state.s2mReady;
+    if (s2m) {
+        // `\!s2m` turns the mode on for this call. Without a usable model the
+        // engine would speak with the 3.0.5 selector and say nothing: ask it.
+        text = "\\!s2m " + text;
+        const why = state.api.s2mError(text);
+        if (why) {
+            setStatus(`Speechify 2 mode: ${why}`, "error");
+            speakBtn.disabled = false;
+            return;
+        }
+        // The call below blocks the page for several seconds per sentence.
+        setStatus("Synthesizing with Speechify 2 selection … (several seconds per sentence)");
+        await paint();
+    } else {
+        setStatus("Synthesizing…");
+    }
 
     const t0 = performance.now();
     // Marshalling the JS string through the cwrap'd `string` arg copies it
@@ -502,6 +649,8 @@ speakBtn.addEventListener("click", () => {
 });
 stopBtn.addEventListener("click", stopPlayback);
 saveBtn.addEventListener("click", downloadWav);
+s2mToggle.addEventListener("change", toggleS2m);
+khzToggle.addEventListener("change", toggleKhz);
 
 // Pressing Enter (without Shift) inside the textarea also speaks.
 textInput.addEventListener("keydown", (e) => {

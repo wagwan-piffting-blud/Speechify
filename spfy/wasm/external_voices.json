@@ -14,5 +14,37 @@
         { "name": "paulina.vcf",  "bytes": 45126     }
       ]
     }
+  ],
+  "_assets_comment": "Single add-on files of voices that ARE on the site: the Speechify 2 model (<id>.s215) and the 16 kHz bank (<id>16.vdb) where they do not fit in Pages' 1 GB. The page fetches them only when the visitor turns the option on. A file listed here is never staged from the tree, even when it is present. Same host requirements as above (CORS). 'sha' is the first 16 hex digits of the file's SHA-256 (the browser cache key); refresh bytes and sha whenever the file is rebuilt, and upload the new file. Tom - NOAA's model is NOT listed: it is staged on Pages.",
+  "assets": [
+    {
+      "id": "crysmara",
+      "baseUrl": "https://wagspuzzle.space/assets/crysmara/",
+      "files": [
+        { "name": "crysmara.s215",  "bytes": 335102208, "sha": "ae6dc11adebe2574" },
+        { "name": "crysmara16.vdb", "bytes": 111255168, "sha": "549ef7426fe50f58" }
+      ]
+    },
+    {
+      "id": "tomnoaa",
+      "baseUrl": "https://wagspuzzle.space/assets/tomnoaa/",
+      "files": [
+        { "name": "tomnoaa16.vdb", "bytes": 171221588, "sha": "46f8b39a5704514d" }
+      ]
+    },
+    {
+      "id": "tom",
+      "baseUrl": "https://wagspuzzle.space/assets/tom/",
+      "files": [
+        { "name": "tom16.vdb", "bytes": 171164128, "sha": "0fe18e3572d5a371" }
+      ]
+    },
+    {
+      "id": "mikecraig",
+      "baseUrl": "https://wagspuzzle.space/assets/mikecraig/",
+      "files": [
+        { "name": "mikecraig16.vdb", "bytes": 182957174, "sha": "45627c67625b0111" }
+      ]
+    }
   ]
 }

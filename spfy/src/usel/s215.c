@@ -107,7 +107,7 @@ int spfy_s215_load(const char *path, spfy_s215_t *m)
     if (!path || !m) return SPFY_E_INVAL;
     memset(m, 0, sizeof *m);
     if (!endian.b[0]) return SPFY_E_NOTSUP;
-    int rc = spfy_slurp_file(path, &m->buf, &m->n_buf);
+    int rc = spfy_map_file(path, &m->buf, &m->n_buf, &m->mapped);
     if (rc != SPFY_OK) return rc;
     if (m->n_buf < 16 || memcmp(m->buf, "S215", 4) != 0 || spfy_le_u32(m->buf + 4) != 1u
         || (uint64_t)16 + (uint64_t)spfy_le_u32(m->buf + 8) * 64u > m->n_buf) {
@@ -339,7 +339,7 @@ void spfy_s215_free(spfy_s215_t *m)
     free(m->class_units);
     free(m->list_sorted);
     free(m->list_place);
-    free(m->buf);
+    spfy_release_file(m->buf, m->n_buf, m->mapped);
     memset(m, 0, sizeof *m);
 }
 
@@ -754,6 +754,24 @@ static float sqdist(const float *a, const float *b, uint32_t D)
     return s;
 }
 
+/* The edge-net join cost of unit r after unit l from its three distances
+ * (end-start, end-end, start-start; the last two count only where the
+ * neighbouring unit continues the recording). Every step rounds the same way
+ * whatever the distances are, so a smaller distance never gives a larger
+ * cost: with 0 for a distance not worked out yet this is a floor under the
+ * true cost, which spfy_s215_decode uses to leave most of them out. */
+static float net_cost(const spfy_s215_t *m, int32_t l, int32_t r, int c1, int c2,
+                      float d_es, float d_ee, float d_ss)
+{
+    float d = (2.0f * d_es + (c1 ? d_ee : m->j_sp[0])) + (c2 ? d_ss : m->j_sp[1]);
+    int vlu = m->f0_start[l] > 0, vru = m->f0_start[r] > 0;
+    float df0 = (vlu && m->f0_mid[l] > 20 && vru && m->f0_end[r] > 20)
+              ? fabsf((float)m->f0_mid[l] - (float)m->f0_end[r]) / 10.0f : 0.0f;
+    float vmis = (vlu != vru) ? 1.0f : 0.0f;
+    d = (d + m->j_sp[2] * df0) + m->j_sp[3] * vmis;
+    return (float)(m->j_scale * (double)d + m->j_off);
+}
+
 static float net_parts_one(const spfy_s215_t *m, int32_t l, int32_t r,
                            float *out_es, float *out_ee, float *out_ss)
 {
@@ -764,16 +782,10 @@ static float net_parts_one(const spfy_s215_t *m, int32_t l, int32_t r,
     float d_ee = sqdist(m->j_end + (size_t)l * D, m->j_end + (size_t)r1 * D, D);
     float d_ss = sqdist(m->j_start + (size_t)l1 * D, m->j_start + (size_t)r * D, D);
     int c1 = m->cont[r] != 0, c2 = m->cont[l1] != 0;
-    float d = (2.0f * d_es + (c1 ? d_ee : m->j_sp[0])) + (c2 ? d_ss : m->j_sp[1]);
-    int vlu = m->f0_start[l] > 0, vru = m->f0_start[r] > 0;
-    float df0 = (vlu && m->f0_mid[l] > 20 && vru && m->f0_end[r] > 20)
-              ? fabsf((float)m->f0_mid[l] - (float)m->f0_end[r]) / 10.0f : 0.0f;
-    float vmis = (vlu != vru) ? 1.0f : 0.0f;
-    d = (d + m->j_sp[2] * df0) + m->j_sp[3] * vmis;
     if (out_es) *out_es = d_es;
     if (out_ee) *out_ee = c1 ? d_ee : -1.0f;
     if (out_ss) *out_ss = c2 ? d_ss : -1.0f;
-    return (float)(m->j_scale * (double)d + m->j_off);
+    return net_cost(m, l, r, c1, c2, d_es, d_ee, d_ss);
 }
 
 /* How a candidate meets the unit played before it: the pair model's extra
@@ -878,9 +890,15 @@ static void prep_rows(void *ctx, uint32_t k)
         return;
     }
     spfy_s215_feats(m, p->t, (uint32_t)p->slots[k], g[0], g + 1, g[5], g[6], o->cand, o->n, o->F);
-    for (size_t i = 0; i < n * NF; ++i) x[i] = (double)o->F[i];
-    spfy_gbdt_raw_rows(&m->stay, x, n, o->z);
-    spfy_gbdt_raw_rows(&m->unit, x, n, s);
+    /* the tree models take the rows a column at a time (gbdt.h) */
+    for (size_t i = 0; i < n; ++i)
+        for (size_t j = 0; j < NF; ++j) x[j * n + i] = (double)o->F[i * NF + j];
+    if (spfy_gbdt_raw_cols(&m->stay, x, n, o->z) != SPFY_OK || spfy_gbdt_raw_cols(&m->unit, x, n, s) != SPFY_OK) {
+        free(x);
+        free(s);
+        p->rc = SPFY_E_NOMEM;
+        return;
+    }
     for (size_t i = 0; i < n; ++i) {
         o->uc[i] = (float)-s[i];
         o->c_stay[i] = (float)softplus(o->z[i]);
@@ -903,12 +921,12 @@ static void prep_landing(void *ctx, uint32_t k)
     double *raw = (double *)malloc(n * sizeof *raw);
     if (!x || !raw) { free(x); free(raw); p->rc = SPFY_E_NOMEM; return; }
     for (size_t i = 0; i < n; ++i) {
-        double *r = x + i * NE;
-        for (size_t j = 0; j < NF; ++j) r[j] = (double)o->F[i * NF + j];
-        for (size_t j = 0; j < NL; ++j) r[NF + j] = (double)o->look[i * NL + j];
+        for (size_t j = 0; j < NF; ++j) x[j * n + i] = (double)o->F[i * NF + j];
+        for (size_t j = 0; j < NL; ++j) x[(NF + j) * n + i] = (double)o->look[i * NL + j];
     }
-    spfy_gbdt_raw_rows(&m->entry, x, n, raw);
+    int rc_entry = spfy_gbdt_raw_cols(&m->entry, x, n, raw);
     free(x);
+    if (rc_entry != SPFY_OK) { free(raw); p->rc = SPFY_E_NOMEM; return; }
     double zk = 0.0;
     float e_min = 0.0f;
     for (size_t i = 0; i < n; ++i) zk = i ? logaddexp(zk, raw[i]) : raw[i];
@@ -1004,25 +1022,42 @@ static void prep_landing(void *ctx, uint32_t k)
     free(top_prev);
     free(in_top_cur);
     if (n_sel) {
-        const size_t NP = NE + NJ;
-        double *xp = (double *)malloc(n_sel * NP * sizeof *xp);
+        /* The pairs of one candidate are one group to the pair model: they
+         * share the candidate's own NE columns and differ in the join's NJ
+         * (sel lists them candidate by candidate). */
+        size_t n_grp = 1;
+        for (size_t j = 1; j < n_sel; ++j) n_grp += o->pair_cand[sel[j]] != o->pair_cand[sel[j - 1u]];
+        double *same = (double *)malloc(n_grp * NE * sizeof *same);
+        double *own = (double *)malloc(n_sel * NJ * sizeof *own);
         double *rp = (double *)malloc(n_sel * sizeof *rp);
-        if (!xp || !rp) {
+        uint32_t *first = (uint32_t *)malloc((n_grp + 1u) * sizeof *first);
+        if (!same || !own || !rp || !first) {
             p->rc = SPFY_E_NOMEM;
         } else {
+            double jf[64 + 13];
+            size_t g = 0;
             for (size_t j = 0; j < n_sel; ++j) {
                 uint32_t w = sel[j];
                 size_t i = (size_t)o->pair_cand[w];
-                double *r = xp + j * NP;
-                for (size_t c = 0; c < NF; ++c) r[c] = (double)o->F[i * NF + c];
-                for (size_t c = 0; c < NL; ++c) r[NF + c] = (double)o->look[i * NL + c];
-                join_feats(m, pr->cand[o->pair_prev[w]], o->cand[i], o->pair_cost[w], r + NE);
+                if (!j || o->pair_cand[sel[j - 1u]] != o->pair_cand[w]) {
+                    for (size_t c = 0; c < NF; ++c) same[c * n_grp + g] = (double)o->F[i * NF + c];
+                    for (size_t c = 0; c < NL; ++c) same[(NF + c) * n_grp + g] = (double)o->look[i * NL + c];
+                    first[g++] = (uint32_t)j;
+                }
+                join_feats(m, pr->cand[o->pair_prev[w]], o->cand[i], o->pair_cost[w], jf);
+                for (size_t c = 0; c < NJ; ++c) own[c * n_sel + j] = jf[c];
             }
-            spfy_gbdt_raw_rows(&m->pair, xp, n_sel, rp);
-            for (size_t j = 0; j < n_sel; ++j) o->pair_e[sel[j]] = (float)(zk - rp[j]);
+            first[n_grp] = (uint32_t)n_sel;
+            if (spfy_gbdt_raw_groups(&m->pair, same, own, first, n_grp, NE, rp) == SPFY_OK) {
+                for (size_t j = 0; j < n_sel; ++j) o->pair_e[sel[j]] = (float)(zk - rp[j]);
+            } else {
+                p->rc = SPFY_E_NOMEM;
+            }
         }
-        free(xp);
+        free(same);
+        free(own);
         free(rp);
+        free(first);
     }
     free(sel);
 }
@@ -1257,6 +1292,37 @@ static float slot_td(const spfy_s215_t *m, const spfy_s215_slot_t *o, uint32_t c
     return t;
 }
 
+typedef struct {
+    const spfy_s215_t      *m;
+    const spfy_s215_slot_t *o;
+    const int32_t          *next;
+    int32_t                 lu;
+    int                     c2;
+    double                  wJ;
+    float                   wP;
+    int                     use_pen;
+} join_t;
+
+/* What reaching candidate c (unit ru) from the state whose unit is j->lu
+ * costs in the search: `pre` so far, the edge-net join cost of the three
+ * distances, the jump penalty, then the pair scores chained from w. */
+static double join_total(const join_t *j, uint32_t c, int32_t ru, double pre, double pen, int32_t w,
+                         int c1, float d_es, float d_ee, float d_ss)
+{
+    double v = pre;
+    v += j->wJ * (double)net_cost(j->m, j->lu, ru, c1, j->c2, d_es, d_ee, d_ss);
+    if (j->use_pen) v += pen;
+    for (; w >= 0; w = j->next[w]) v += (double)(j->wP * (j->o->pair_e[w] - j->o->e[c]));
+    return v;
+}
+
+/* The search compares a floor (distances at 0) with a real total, which is
+ * only sound if both come out of the same machine code: a second copy built
+ * for the zeros could round a step the other way. Calling through this
+ * pointer leaves the compiler one copy. */
+static double (*volatile const g_join_total)(const join_t *, uint32_t, int32_t, double, double, int32_t,
+                                             int, float, float, float) = join_total;
+
 int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t n_slots, int32_t *picks)
 {
     const float wE = (float)m->w_E, bL = (float)m->w_bL, wU = (float)m->w_U, wT = (float)m->w_T;
@@ -1324,9 +1390,11 @@ int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t 
                 ranked_t *rk = (ranked_t *)malloc((size_t)p->n * sizeof *rk);
                 int32_t *inv_top = (int32_t *)malloc((size_t)p->n * sizeof *inv_top);
                 uint32_t kt = p->n < 48u ? p->n : 48u;
-                double *totc = (double *)malloc((size_t)kt * (size_t)o->n * sizeof *totc);
-                if (!rk || !inv_top || !totc) {
-                    free(rk); free(inv_top); free(totc);
+                int32_t *head = (int32_t *)malloc((size_t)kt * (size_t)o->n * sizeof *head);
+                int32_t *next = (int32_t *)malloc((o->n_pairs ? o->n_pairs : 1u) * sizeof *next);
+                double *best = (double *)malloc((size_t)o->n * sizeof *best);
+                if (!rk || !inv_top || !head || !next || !best) {
+                    free(rk); free(inv_top); free(head); free(next); free(best);
                     free(Dl); free(arrive); free(src); free(Dn);
                     rc = SPFY_E_NOMEM;
                     break;
@@ -1343,48 +1411,81 @@ int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t 
                     inv_top[top[t]] = (int32_t)t;
                 }
                 free(rk);
+                /* the unlisted pairs' own scores, by (state, candidate): head starts a chain through next */
+                const size_t cells = (size_t)kt * (size_t)o->n;
+                for (size_t q = 0; q < cells; ++q) head[q] = -1;
+                if (wP != 0.0f) {
+                    for (uint32_t w = o->n_pairs; w-- > 0;) {
+                        if (o->pair_cost[w] >= 0.0f) continue;
+                        int32_t rt = inv_top[o->pair_prev[w]];
+                        if (rt < 0) continue;
+                        size_t cell = (size_t)rt * (size_t)o->n + (size_t)o->pair_cand[w];
+                        next[w] = head[cell];
+                        head[cell] = (int32_t)w;
+                    }
+                }
+                const int use_net = wJ != 0.0 && m->has_jnet;
+                const uint32_t JD = m->j_dim;
+                join_t jn = { m, o, next, 0, 0, wJ, wP, (m->v2_flags & 8u) != 0u };
                 for (uint32_t t = 0; t < kt; ++t) {
                     int32_t lu = p->cand[top[t]];
                     int32_t lc = m->cls[lu];
                     int32_t pm = m->f0_mid[lu];
                     double base_t = (double)Dl[top[t]] + jc;
-                    double *row = totc + (size_t)t * (size_t)o->n;
+                    int32_t l1 = (uint32_t)(lu + 1) < m->n_units ? lu + 1 : (int32_t)(m->n_units - 1u);
+                    const float *l_end = use_net ? m->j_end + (size_t)lu * JD : NULL;
+                    const float *l1_start = use_net ? m->j_start + (size_t)l1 * JD : NULL;
+                    const int32_t *chain = head + (size_t)t * (size_t)o->n;
+                    jn.lu = lu;
+                    jn.c2 = m->cont[l1] != 0;
                     for (uint32_t c = 0; c < o->n; ++c) {
                         int32_t ru = o->cand[c];
                         int32_t rc_u = m->cls[ru];
+                        double v;
                         if ((lc & 1) == 0 && (rc_u & 1) == 1 && (lc >> 1) != (rc_u >> 1)) {
-                            row[c] = INFINITY;
-                            continue;
+                            v = INFINITY;
+                        } else {
+                            double pre = base_t;
+                            if (cw != 0.0) pre += cw * step_cost(m, pm, m->f0_end[ru]);
+                            double pen = jn.use_pen ? cohesive_jump_pen(m, lu, ru) : 0.0;
+                            if (!use_net) {
+                                v = pre;
+                                if (jn.use_pen) v += pen;
+                                for (int32_t w = chain[c]; w >= 0; w = next[w])
+                                    v += (double)(wP * (o->pair_e[w] - o->e[c]));
+                            } else {
+                                /* Every state but the first has to beat best[c] to count. The
+                                 * total with a distance left at 0 is a floor under the real one
+                                 * (join_total), so when even that does not beat it the distance is
+                                 * not worked out. Not for a negative weight, where it is no floor. */
+                                const int floor_ok = t && wJ > 0.0;
+                                const int c1 = m->cont[ru] != 0;
+                                if (floor_ok && g_join_total(&jn, c, ru, pre, pen, chain[c], c1, 0.0f, 0.0f, 0.0f) >= best[c])
+                                    continue;
+                                float d_es = sqdist(l_end, m->j_start + (size_t)ru * JD, JD);
+                                if (floor_ok && (c1 || jn.c2)
+                                        && g_join_total(&jn, c, ru, pre, pen, chain[c], c1, d_es, 0.0f, 0.0f) >= best[c])
+                                    continue;
+                                int32_t r1 = ru > 0 ? ru - 1 : 0;
+                                float d_ee = c1 ? sqdist(l_end, m->j_end + (size_t)r1 * JD, JD) : 0.0f;
+                                float d_ss = jn.c2 ? sqdist(l1_start, m->j_start + (size_t)ru * JD, JD) : 0.0f;
+                                v = g_join_total(&jn, c, ru, pre, pen, chain[c], c1, d_es, d_ee, d_ss);
+                            }
                         }
-                        double v = base_t;
-                        if (cw != 0.0) v += cw * step_cost(m, pm, m->f0_end[ru]);
-                        if (wJ != 0.0 && m->has_jnet) v += wJ * (double)net_parts_one(m, lu, ru, NULL, NULL, NULL);
-                        if (m->v2_flags & 8u) v += cohesive_jump_pen(m, lu, ru);
-                        row[c] = v;
-                    }
-                }
-                if (wP != 0.0f) {
-                    for (uint32_t w = 0; w < o->n_pairs; ++w) {
-                        if (o->pair_cost[w] >= 0.0f) continue;
-                        int32_t rt = inv_top[o->pair_prev[w]];
-                        if (rt >= 0) {
-                            int32_t ci_u = o->pair_cand[w];
-                            totc[(size_t)rt * (size_t)o->n + (size_t)ci_u] += (double)(wP * (o->pair_e[w] - o->e[ci_u]));
+                        if (!t || v < best[c]) {
+                            best[c] = v;
+                            src[c] = (int32_t)t;
                         }
                     }
                 }
                 for (uint32_t c = 0; c < o->n; ++c) {
-                    double best = totc[c];
-                    uint32_t bt = 0;
-                    for (uint32_t t = 1; t < kt; ++t) {
-                        double v = totc[(size_t)t * (size_t)o->n + (size_t)c];
-                        if (v < best) { best = v; bt = t; }
-                    }
-                    arrive[c] = (float)best;
-                    src[c] = top[bt];
+                    arrive[c] = (float)best[c];
+                    src[c] = top[src[c]];
                 }
                 free(inv_top);
-                free(totc);
+                free(head);
+                free(next);
+                free(best);
             }
             /* a pair the join table lists has its own price */
             for (uint32_t w = 0; w < o->n_pairs;) {

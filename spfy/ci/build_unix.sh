@@ -106,7 +106,7 @@ if [ "$INSTALL_DEPS" = "1" ]; then
         apk add --no-cache build-base cmake ninja python3 file ca-certificates
     else
         export DEBIAN_FRONTEND=noninteractive
-        apt-get update -qq
+        apt-get update -qq -o APT::Update::Error-Mode=any
         pkgs="build-essential cmake ninja-build python3 file ca-certificates"
         if [ "$MULTILIB" = "1" ]; then
             pkgs="$pkgs gcc-multilib g++-multilib"

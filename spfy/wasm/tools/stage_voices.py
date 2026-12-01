@@ -191,6 +191,30 @@ def voice_optional_files(v):
     return [f"{p}8.pmdata", f"{p}8.pmindex"]
 
 
+def voice_extras(v):
+    """Add-ons the page fetches only when asked: {key: (required, optional)}.
+
+    s2m     Speechify 2 mode: the voice's learned 2.1.5 selector model, plus
+            its phrase rules where it has them. 174 MiB for Tom - NOAA,
+            320 MiB for CrysMara -- never part of the default download.
+    bank16  the 16 kHz bank. Unit selection is the same on either bank.
+    """
+    p = v["prefix"]
+    return {"s2m": ([f"{p}.s215"], [f"{p}.s2r"]),
+            "bank16": ([f"{p}16.vdb"], [])}
+
+
+def present(path):
+    """The file itself is here: it exists and is not a Git LFS pointer (what a
+    checkout without LFS holds in place of the models and 16 kHz banks)."""
+    if not path.is_file():
+        return False
+    if path.stat().st_size > 1024:
+        return True
+    with path.open("rb") as f:
+        return not f.read(40).startswith(b"version https://git-lfs.github.com/spec/")
+
+
 def same_size(path, n):
     try:
         return path.is_file() and path.stat().st_size == n
@@ -254,7 +278,52 @@ def file_sha(path):
     return h.hexdigest()[:16]
 
 
-def stage_voice(v, root, out, threshold):
+def stage_file(src, dst_dir, name, threshold, label):
+    """Copy or split one file into dst_dir; its manifest file entry."""
+    n = src.stat().st_size
+    if n > threshold:
+        parts = split_file(src, dst_dir, name, threshold)
+        print(f"  {label}/{name}: {n} B -> {len(parts)} parts", file=sys.stderr)
+    else:
+        copy_whole(src, dst_dir / name)
+        parts = [name]
+    return {"name": name, "bytes": n, "sha": file_sha(src), "parts": parts}
+
+
+def stage_extras(v, vdir, dst_dir, threshold, assets):
+    """The voice's add-ons that can be offered: {key: {totalBytes, files}}.
+
+    A file named for this voice in external_voices.json "assets" is fetched
+    from that host and nothing is staged for it, even when the file is here:
+    that is how a model too big for Pages' 1 GB stays off the site. Any other
+    file is staged from the tree. An add-on whose required file is neither is
+    left out, and the page then does not offer it.
+    """
+    out = {}
+    for key, (required, optional) in voice_extras(v).items():
+        lacking = [n for n in required if not assets.get((v["id"], n)) and not present(vdir / n)]
+        for name in lacking:
+            if (vdir / name).is_file():
+                print(f"  ⚠ {v['id']}/{name} is a Git LFS pointer here; "
+                      f"{key} is not offered for this voice", file=sys.stderr)
+        if lacking:
+            continue
+        files = []
+        for name in required + optional:
+            ext = assets.get((v["id"], name))
+            if ext:
+                entry = {"name": name, "bytes": ext["bytes"], "parts": [ext["url"]]}
+                if ext.get("sha"):
+                    entry["sha"] = ext["sha"]
+                files.append(entry)
+            elif present(vdir / name):
+                files.append(stage_file(vdir / name, dst_dir, name, threshold, v["id"]))
+        if files:
+            out[key] = {"totalBytes": sum(f["bytes"] for f in files), "files": files}
+    return out
+
+
+def stage_voice(v, root, out, threshold, assets=None):
     """Stage one voice. Returns its manifest entry, or None if skipped."""
     vdir = root / v["dir"]
     files = voice_files(v)
@@ -276,22 +345,11 @@ def stage_voice(v, root, out, threshold):
     dst_dir = out / v["lang"] / v["id"]
     dst_dir.mkdir(parents=True, exist_ok=True)
 
-    file_entries = []
-    total_bytes = 0
-    for name, src in zip(files, srcs):
-        n = src.stat().st_size
-        total_bytes += n
-        if n > threshold:
-            parts = split_file(src, dst_dir, name, threshold)
-            print(f"  {v['id']}/{name}: {n} B -> {len(parts)} parts",
-                  file=sys.stderr)
-        else:
-            copy_whole(src, dst_dir / name)
-            parts = [name]
-        file_entries.append({"name": name, "bytes": n, "sha": file_sha(src),
-                             "parts": parts})
+    file_entries = [stage_file(src, dst_dir, name, threshold, v["id"])
+                    for name, src in zip(files, srcs)]
+    total_bytes = sum(f["bytes"] for f in file_entries)
 
-    return {
+    entry = {
         "id": v["id"],
         "display": v["display"],
         "lang": v["lang"],
@@ -301,6 +359,8 @@ def stage_voice(v, root, out, threshold):
         "totalBytes": total_bytes,
         "files": file_entries,
     }
+    entry.update(stage_extras(v, vdir, dst_dir, threshold, assets or {}))
+    return entry
 
 
 def external_entry(v):
@@ -341,6 +401,20 @@ def load_external(path):
         return []
     data = json.loads(Path(path).read_text())
     return data.get("voices", [])
+
+
+def load_external_assets(path):
+    """external_voices.json "assets": single files of an on-site voice that are
+    hosted elsewhere -> {(voice id, file name): {url, bytes, sha}}."""
+    if not path or not Path(path).is_file():
+        return {}
+    out = {}
+    for a in json.loads(Path(path).read_text()).get("assets", []):
+        base = a["baseUrl"] if a["baseUrl"].endswith("/") else a["baseUrl"] + "/"
+        for f in a["files"]:
+            out[(a["id"], f["name"])] = {"url": base + f["name"], "bytes": f["bytes"],
+                                         "sha": f.get("sha", "")}
+    return out
 
 
 def pick_default(entries, voices, want):
@@ -422,11 +496,17 @@ def main():
           + (", ".join(f"{v['id']}({v['lang']})" for v in voices) or "(none)"),
           file=sys.stderr)
 
+    assets = load_external_assets(args.external)
     entries = []
     for v in voices:
-        e = stage_voice(v, root, out, args.threshold)
+        e = stage_voice(v, root, out, args.threshold, assets)
         if e:
             entries.append(e)
+            for key in ("s2m", "bank16"):
+                if key in e:
+                    where = "off-site" if any(p.startswith("http") for f in e[key]["files"] for p in f["parts"]) else "staged"
+                    print(f"  {v['id']}: {key} {e[key]['totalBytes'] / 1048576:.0f} MiB ({where})",
+                          file=sys.stderr)
 
     # Append off-site voices verbatim (they need no local files, so they
     # appear on CI-built manifests too).

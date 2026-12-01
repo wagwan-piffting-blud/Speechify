@@ -37,6 +37,9 @@ on:
       - "spfy/src/**"
       - "spfy/include/**"
       - "en-US/tom/**"
+      - "en-US/tomnoaa/**"
+      - "en-US/crysmara/**"
+      - "en-US/mikecraig/**"
       - "en-US/jill/**"
       - "es-MX/javier/**"
       - "fr-CA/felix/**"
@@ -71,6 +74,20 @@ jobs:
         with:
           fetch-depth: 1
           submodules: false
+
+      # Speechify 2 selection on the demo needs the voice's model, which is a
+      # Git LFS file (174 MiB) and so only a pointer after the checkout above.
+      # Fetch that ONE file: Tom - NOAA's model is the only add-on staged on
+      # Pages itself. CrysMara's model and every 16 kHz bank are listed in
+      # spfy/wasm/external_voices.json "assets" and served from there, because
+      # Pages allows 1 GB for the whole site. Without this step the model stays
+      # a pointer, stage_voices.py says so, and the page simply does not offer
+      # the option -- the build does not fail.
+      - name: Fetch the Speechify 2 model staged on Pages (Git LFS)
+        run: |
+          git lfs install --local
+          git lfs pull --include="en-US/tomnoaa/tomnoaa.s215"
+          ls -la en-US/tomnoaa/tomnoaa.s215
 
       # Emscripten SDK, pinned and cached with actions/cache@v4.
       # mymindstorm/setup-emsdk@v14 bundles a pre-v4 @actions/cache that

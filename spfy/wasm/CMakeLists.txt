@@ -314,7 +314,7 @@ target_link_options(spfy_wasm PRIVATE
     "SHELL:-s ALLOW_MEMORY_GROWTH=1"
     "SHELL:-s INITIAL_MEMORY=134217728"
     "SHELL:-s STACK_SIZE=4194304"
-    "SHELL:-s EXPORTED_FUNCTIONS=['_main','_spfy_wasm_init','_spfy_wasm_free_voice','_spfy_wasm_synth','_spfy_wasm_pcm_ptr','_spfy_wasm_pcm_len','_spfy_wasm_sample_rate','_spfy_wasm_reset','_malloc','_free']"
+    "SHELL:-s EXPORTED_FUNCTIONS=['_main','_spfy_wasm_init','_spfy_wasm_init_khz','_spfy_wasm_s2m_error','_spfy_wasm_s2m_refresh','_spfy_wasm_free_voice','_spfy_wasm_synth','_spfy_wasm_pcm_ptr','_spfy_wasm_pcm_len','_spfy_wasm_sample_rate','_spfy_wasm_reset','_malloc','_free']"
     "SHELL:-s EXPORTED_RUNTIME_METHODS=['cwrap','ccall','FS','HEAP16','HEAPU8','stringToUTF8','UTF8ToString','lengthBytesUTF8']"
     "SHELL:-s ENVIRONMENT=web,worker"
     "SHELL:-s FORCE_FILESYSTEM=1"
