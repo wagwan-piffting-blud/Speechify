@@ -1,5 +1,7 @@
 # Voice Cloning Pipeline for SpeechWorks Speechify 3.0.5
 
+## NOTE: This document is OLD and describes old techniques used to create the Mara voice. It is kept for reference only. The current pipeline is using Crystal (AT&T NaturalVoices) as the base voice, and applying a LightGBM model to predict the next unit selection. If you're looking for how to make a 16 kHz voice from an 8 kHz voice, see the tombwe/ subdirectory.
+
 ## Overview
 
 This document describes how to create a new voice for the SpeechWorks Speechify
@@ -343,3 +345,9 @@ because it preserves the engine's entire optimization stack intact.
 
 See README_TECHNICAL.md for detailed engine internals and DLL_ANALYSIS.md for
 disassembly notes. See EXPERIMENTS.md for the full history of approaches tried.
+
+## 16 kHz banks from an 8 kHz voice
+
+`tombwe/` makes a `<voice>16.vdb` from `<voice>8.vdb` with a bandwidth-extension model (AP-BWE plus an SBR high
+band) taught by a Nuance Vocalizer Expressive voice: Tom for male voices (`tom16.vdb`, `javier16.vdb`), Ava for
+female ones (`jill16.vdb`). See [tombwe/README.md](tombwe/README.md).

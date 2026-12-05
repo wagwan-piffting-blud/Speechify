@@ -42,6 +42,21 @@
                     Get voices…
                 </button>
             </div>
+
+            <!-- Per voice: each box is enabled only when the voice has the
+                 file it needs, and opt-help says which one is missing. -->
+            <fieldset class="opts" aria-describedby="opt-help">
+                <legend class="micro">Options</legend>
+                <label for="k16-box">
+                    <input type="checkbox" id="k16-box" disabled />
+                    16 kHz
+                </label>
+                <label for="s2m-box">
+                    <input type="checkbox" id="s2m-box" disabled />
+                    Speechify 2 mode
+                </label>
+                <p id="opt-help" class="help"></p>
+            </fieldset>
         </header>
 
         <main>

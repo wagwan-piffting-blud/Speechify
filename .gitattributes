@@ -10,3 +10,7 @@
 # file in their place; pack_voices.py treats a pointer as "not here".
 [a-z][a-z]-[A-Z][A-Z]/*/*16.vdb filter=lfs diff=lfs merge=lfs -text
 *.s215 filter=lfs diff=lfs merge=lfs -text
+# The expander's generator checkpoints (114 MiB each), which the 16 kHz banks are made with: Tom-taught, and
+# Ava-taught for female voices.
+reveng/voice_cloning/tombwe/checkpoint/g_* filter=lfs diff=lfs merge=lfs -text
+reveng/voice_cloning/tombwe/checkpoint/ava/g_* filter=lfs diff=lfs merge=lfs -text

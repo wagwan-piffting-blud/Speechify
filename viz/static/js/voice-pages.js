@@ -44,7 +44,7 @@ async function loadVcf() {
             m.rows.map(r => `<tr><th>${esc(r.row)}</th>` + r.values.map(v => {
                 const x = Number(v);
                 const a = isNaN(x) ? 0 : Math.min(x / mx, 1);
-                return `<td class="mono" style="background:rgba(220,110,90,${(a * 0.55).toFixed(3)})">${esc(v)}</td>`;
+                return `<td class="mono" style="background:color-mix(in srgb, var(--err) ${(a * 55).toFixed(1)}%, transparent)">${esc(v)}</td>`;
             }).join('') + '</tr>').join('') + '</tbody></table></div>';
     });
     html += `<pre id="vcf-raw" class="chunk-pre" hidden>${esc(d.xml)}</pre>`;

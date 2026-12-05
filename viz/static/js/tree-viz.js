@@ -161,7 +161,7 @@ function renderTree(data, type) {
         children.forEach(child => {
             if (child) {
                 svg += `<line x1="${x}" y1="${y + 12}" x2="${child.x}" y2="${child.y - 12}"
-                         stroke="#3a3a44" stroke-width="1"/>`;
+                         class="svg-edge" stroke-width="1"/>`;
             }
         });
 
@@ -177,10 +177,14 @@ function renderTree(data, type) {
             svg += `<text x="${x}" y="${y+3}" text-anchor="middle" fill="white" font-size="9">${label} ${unit}</text>`;
         } else {
             const qIdx = node.question_idx;
-            const qText = data.questions[qIdx] || `Q${qIdx}`;
-            const shortQ = qText.length > 10 ? qText.substring(0, 10) + '..' : qText;
-            svg += `<circle cx="${x}" cy="${y}" r="12" fill="#2e2e38" stroke="#8aacb8" stroke-width="1.2"/>`;
-            svg += `<text x="${x}" y="${y+3}" text-anchor="middle" fill="#8aacb8" font-size="7">${shortQ}</text>`;
+            const raw = data.questions[qIdx] || '';
+            // the stored questions are binary (feature index bytes), not text
+            const printable = /^[\x20-\x7e]+$/.test(raw);
+            const qText = printable ? raw : `Q${qIdx}`;
+            const hex = [...raw].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ');
+            const shortQ = esc(qText.length > 10 ? qText.substring(0, 10) + '..' : qText);
+            svg += `<circle cx="${x}" cy="${y}" r="12" class="svg-node" stroke-width="1.2"><title>question ${qIdx}${hex ? ': bytes ' + hex : ''}</title></circle>`;
+            svg += `<text x="${x}" y="${y+3}" text-anchor="middle" class="svg-node-text" font-size="7">${shortQ}</text>`;
         }
 
         children.forEach(renderNode);
@@ -210,6 +214,15 @@ function initTreePanZoom(svg) {
 
     // viewBox state
     let vbX = 0, vbY = 0, vbW = origW, vbH = origH;
+
+    // On a phone the whole (wide) tree would shrink into a thin band: start at full height around the root instead.
+    // Double-tap still fits the whole tree.
+    const box = svg.getBoundingClientRect();
+    if (Narrow.matches && box.height > 0 && origW / origH > box.width / box.height) {
+        vbW = origH * box.width / box.height;
+        vbX = (origW - vbW) / 2;
+        applyViewBox();
+    }
     let dragging = false;
     let dragStartX = 0, dragStartY = 0;
     let dragVbX = 0, dragVbY = 0;
@@ -242,34 +255,74 @@ function initTreePanZoom(svg) {
         applyViewBox();
     }, {passive: false});
 
-    // Pan via drag (any mouse button)
-    svg.addEventListener('mousedown', (e) => {
+    // Pan by dragging (any mouse button, or one finger); pinch with two fingers to zoom
+    svg.style.touchAction = 'none';
+    const pts = new Map();
+    let pinch = null;
+
+    function startDrag(x, y) {
         dragging = true;
-        dragStartX = e.clientX;
-        dragStartY = e.clientY;
+        dragStartX = x;
+        dragStartY = y;
         dragVbX = vbX;
         dragVbY = vbY;
+    }
+
+    function startPinch() {
+        const [a, b] = [...pts.values()];
+        const rect = svg.getBoundingClientRect();
+        const fx = ((a.x + b.x) / 2 - rect.left) / rect.width;
+        const fy = ((a.y + b.y) / 2 - rect.top) / rect.height;
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, w: vbW, h: vbH, mx: vbX + fx * vbW, my: vbY + fy * vbH };
+        dragging = false;
+    }
+
+    svg.addEventListener('pointerdown', (e) => {
+        svg.setPointerCapture(e.pointerId);
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pts.size === 1) startDrag(e.clientX, e.clientY);
+        else if (pts.size === 2) startPinch();
         svg.style.cursor = 'grabbing';
         e.preventDefault();
     });
 
-    window.addEventListener('mousemove', (e) => {
-        if (!dragging) return;
+    svg.addEventListener('pointermove', (e) => {
+        if (!pts.has(e.pointerId)) return;
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
         const rect = svg.getBoundingClientRect();
-        // Convert pixel delta to viewBox units
-        const dx = (e.clientX - dragStartX) * (vbW / rect.width);
-        const dy = (e.clientY - dragStartY) * (vbH / rect.height);
-        vbX = dragVbX - dx;
-        vbY = dragVbY - dy;
-        applyViewBox();
+        if (pinch && pts.size === 2) {
+            const [a, b] = [...pts.values()];
+            const scale = pinch.d / (Math.hypot(a.x - b.x, a.y - b.y) || 1);
+            vbW = Math.max(20, Math.min(origW * 20, pinch.w * scale));
+            vbH = Math.max(15, Math.min(origH * 20, pinch.h * scale));
+            const fx = ((a.x + b.x) / 2 - rect.left) / rect.width;
+            const fy = ((a.y + b.y) / 2 - rect.top) / rect.height;
+            vbX = pinch.mx - fx * vbW;
+            vbY = pinch.my - fy * vbH;
+            applyViewBox();
+        } else if (dragging) {
+            // Convert pixel delta to viewBox units
+            const dx = (e.clientX - dragStartX) * (vbW / rect.width);
+            const dy = (e.clientY - dragStartY) * (vbH / rect.height);
+            vbX = dragVbX - dx;
+            vbY = dragVbY - dy;
+            applyViewBox();
+        }
     });
 
-    window.addEventListener('mouseup', () => {
-        if (dragging) {
+    function endPointer(e) {
+        if (!pts.delete(e.pointerId)) return;
+        if (pts.size < 2) pinch = null;
+        if (pts.size === 1) {
+            const [p] = pts.values();
+            startDrag(p.x, p.y);
+        } else if (pts.size === 0) {
             dragging = false;
             svg.style.cursor = 'grab';
         }
-    });
+    }
+    svg.addEventListener('pointerup', endPointer);
+    svg.addEventListener('pointercancel', endPointer);
 
     // Double-click to fit-all
     svg.addEventListener('dblclick', () => {

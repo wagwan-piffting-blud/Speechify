@@ -7,7 +7,7 @@
       "lang": "es-MX",
       "prefix": "paulina",
       "large": true,
-      "baseUrl": "https://wagspuzzle.space/assets/paulina/",
+      "baseUrl": "https://wagspuzzle.space/assets/spfy_voices/paulina/",
       "files": [
         { "name": "paulina.vin",  "bytes": 45378864  },
         { "name": "paulina8.vdb", "bytes": 264278522 },
@@ -19,31 +19,45 @@
   "assets": [
     {
       "id": "crysmara",
-      "baseUrl": "https://wagspuzzle.space/assets/crysmara/",
+      "baseUrl": "https://wagspuzzle.space/assets/spfy_voices/crysmara/",
       "files": [
-        { "name": "crysmara.s215",  "bytes": 335102208, "sha": "ae6dc11adebe2574" },
-        { "name": "crysmara16.vdb", "bytes": 111255168, "sha": "549ef7426fe50f58" }
+        { "name": "crysmara.s215",  "bytes": 344888552, "sha": "ef02240f585cabde" },
+        { "name": "crysmara16.vdb", "bytes": 111261506, "sha": "7383ec9496255fac" }
       ]
     },
     {
       "id": "tomnoaa",
-      "baseUrl": "https://wagspuzzle.space/assets/tomnoaa/",
+      "baseUrl": "https://wagspuzzle.space/assets/spfy_voices/tomnoaa/",
       "files": [
         { "name": "tomnoaa16.vdb", "bytes": 171221588, "sha": "46f8b39a5704514d" }
       ]
     },
     {
       "id": "tom",
-      "baseUrl": "https://wagspuzzle.space/assets/tom/",
+      "baseUrl": "https://wagspuzzle.space/assets/spfy_voices/tom/",
       "files": [
         { "name": "tom16.vdb", "bytes": 171164128, "sha": "0fe18e3572d5a371" }
       ]
     },
     {
       "id": "mikecraig",
-      "baseUrl": "https://wagspuzzle.space/assets/mikecraig/",
+      "baseUrl": "https://wagspuzzle.space/assets/spfy_voices/mikecraig/",
       "files": [
         { "name": "mikecraig16.vdb", "bytes": 182957174, "sha": "45627c67625b0111" }
+      ]
+    },
+    {
+      "id": "javier",
+      "baseUrl": "https://wagspuzzle.space/assets/spfy_voices/javier/",
+      "files": [
+        { "name": "javier16.vdb", "bytes": 208972692, "sha": "661855b1be23dbcc" }
+      ]
+    },
+    {
+      "id": "jill",
+      "baseUrl": "https://wagspuzzle.space/assets/spfy_voices/jill/",
+      "files": [
+        { "name": "jill16.vdb", "bytes": 185701894, "sha": "ba5549196b5995a3" }
       ]
     }
   ]

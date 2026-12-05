@@ -1,5 +1,13 @@
 # Speechify/spfy Changelog
 
+## 2026-12-05
+
+- **New model versions for TomNOAA and CrysMara.** The spfy engine has been updated to include new model versions for the TomNOAA and CrysMara voices. These new models improve on the previously released versions, and should provide more closely aligned and natural-sounding speech synthesis for these voices with regards to CRS accuracy. Please see the [SPEECHIFY_2_FINDINGS.md](SPEECHIFY_2_FINDINGS.md) for information on what the models do and how they work in general. The models are still in active development, and may not be fully stable yet. However, they should provide a significant improvement over the previous version.
+
+- **Add AP-BWE reproducibility notes/checkpoints.** The repository has been updated to include notes and checkpoints for the AP-BWE process, which is used to generate the 16 kHz upscaled audio from the 8 kHz voices. These notes and checkpoints are intended to provide more context and information for those interested in the inner workings of the AP-BWE process, and to help ensure that the process can be replicated and reproduced by others. Please see the [AP-BWE repository](https://github.com/yxlu-0102/AP-BWE) and the [tombwe README](reveng/voice_cloning/tombwe/README.md) for more information on the AP-BWE process and how to use the notes/code and checkpoints.
+
+- **Update the spfy GUI to include 16 kHz/Speechify 2 mode support.** The spfy GUI has been updated to include support for the new 16 kHz voices and Speechify 2 mode, which allows users to synthesize speech using the new model versions for TomNOAA and CrysMara. The GUI now includes options for selecting the voice, model version, and output format. Please see the [GUI README.md](spfy/gui/README.md) for more information on how to use the GUI and its features.
+
 ## 2026-12-01
 
 - **It has officially been one year since the original Speechify for Windows patch was released on Internet Archive!** The patch has been downloaded and used by a large number of people over the past year, and has been a great success in terms of getting Speechify Tom working on modern Windows devices. Thank you to everyone who has supported the project and provided feedback over the past year. The project is still actively maintained, and I am always looking for ways to improve it. If you have any suggestions or feedback, please feel free to open an issue on the repository.

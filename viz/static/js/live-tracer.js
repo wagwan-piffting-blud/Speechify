@@ -22,15 +22,14 @@
 (function () {
     "use strict";
 
-    // Palette mirrors css/main.css :root tokens (canvas can't read CSS vars).
-    const PAL = {
-        bg: "#1e1e24", bgl: "#26262e", card: "#2e2e38",
-        accent: "#c0976f", accent2: "#8aacb8", text: "#d4d4d8",
-        dim: "#787882", border: "#38383f", ok: "#7dae80", warn: "#d4a55a",
-        wave: "#8aacb8", waveDim: "#3a4650",
+    // Palette from the css/main.css tokens, read at draw time so it follows the light/dark scheme
+    const PAL_VAR = {
+        bg: "canvas", bgl: "surface", card: "raised", accent: "pick", accent2: "info", text: "text",
+        dim: "dim", border: "line", ok: "ok", warn: "warn", wave: "wave", waveDim: "wave-dim",
     };
+    const PAL = new Proxy({}, { get: (_, k) => Theme.get(PAL_VAR[k]) });
 
-    const STAGE_H = 570;       // logical canvas height (px)
+    const STAGE_H = 590;       // logical canvas height (px)
     const LAT_CANDS_H = 92;    // lattice candidate plot height
     const COST_MAX = 8.0;
     const TICKER_MAX = 260;
@@ -46,7 +45,10 @@
         running: false, raf: 0, lastT: 0, acc: 0,
         act: null,                 // {stage, data, dur, el, start, tick, end}
         speed: 0.5,
-        sampleRate: 8000,
+        sampleRate: 8000,          // of the output, from the meta event
+        vdb: null,                 // 16 kHz bank file when that option is on, else the voice's default
+        mode: null,                // {k16, s2m} of the run, from the meta event
+        failed: false,             // the run ended in an error event
         total: 0, shown: 0,
         // lattice
         slots: {},
@@ -78,18 +80,19 @@
         for (let i = 0; i < (name || "").length; i++) h = name.charCodeAt(i) + ((h << 5) - h);
         return ((h % 360) + 360) % 360;
     }
-    const recColorL = (n) => `hsl(${recHue(n)}, 48%, 46%)`;
-    const recColorD = (n) => `hsl(${recHue(n)}, 40%, 30%)`;
+    // L = strokes and labels, D = fills behind them; both flip lightness with the scheme
+    const recColorL = (n) => Theme.dark ? `hsl(${recHue(n)}, 78%, 62%)` : `hsl(${recHue(n)}, 72%, 40%)`;
+    const recColorD = (n) => Theme.dark ? `hsl(${recHue(n)}, 55%, 28%)` : `hsl(${recHue(n)}, 70%, 86%)`;
     // Per-word palette - the output timeline is colored by WORD (not recording)
     // so it reads as words. Fixed hue cycle keeps adjacent words distinct;
     // starts purple → blue → green → amber …
     const WORD_HUES = [265, 210, 150, 35, 0, 320, 175, 95, 55, 235];
     const wHue = (i) => WORD_HUES[((i % WORD_HUES.length) + WORD_HUES.length) % WORD_HUES.length];
-    const wordColorL = (i) => `hsl(${wHue(i)}, 52%, 56%)`;
-    const wordColorD = (i) => `hsl(${wHue(i)}, 45%, 33%)`;
+    const wordColorL = (i) => Theme.dark ? `hsl(${wHue(i)}, 85%, 66%)` : `hsl(${wHue(i)}, 75%, 40%)`;
+    const wordColorD = (i) => Theme.dark ? `hsl(${wHue(i)}, 60%, 32%)` : `hsl(${wHue(i)}, 80%, 84%)`;
     function costColor(tc) {
         const t = Math.max(0, Math.min(1, tc / COST_MAX));
-        return `hsl(${130 - t * 130}, 55%, 55%)`;
+        return `hsl(${130 - t * 130}, 78%, ${Theme.dark ? 55 : 44}%)`;
     }
     const lerp = (a, b, t) => a + (b - a) * t;
     const clamp01 = (t) => Math.max(0, Math.min(1, t));
@@ -97,11 +100,14 @@
 
     // -- source recording waveform cache ------------------------------------
 
+    // the bank the run reads (16 kHz option), for source waveforms and audio
+    const vdbQuery = () => S.vdb ? `&vdb=${encodeURIComponent(S.vdb)}` : "";
+
     function ensureWave(name) {
         if (!name || name === "?" || S.recWave[name]) return;
         const voice = (document.getElementById("voice-select") || {}).value || "tom";
-        S.recWave[name] = { peaks: null, maxAbs: 1, total: 1, ready: false };
-        fetch(`/api/vdb/waveform/${encodeURIComponent(name)}?voice=${encodeURIComponent(voice)}`)
+        S.recWave[name] = { peaks: null, maxAbs: 1, total: 1, rate: 8000, ready: false };
+        fetch(`/api/vdb/waveform/${encodeURIComponent(name)}?voice=${encodeURIComponent(voice)}${vdbQuery()}`)
             .then((r) => r.ok ? r.json() : null)
             .then((d) => {
                 if (!d || !d.samples) { S.recWave[name].failed = true; return; }
@@ -109,9 +115,11 @@
                 let mx = 1;
                 for (let i = 0; i < peaks.length; i++) { const a = Math.abs(peaks[i]); if (a > mx) mx = a; }
                 S.recWave[name] = {
-                    peaks, maxAbs: mx, total: d.total_samples || (peaks.length),
+                    peaks, maxAbs: mx, total: d.total_samples || (peaks.length), rate: d.sample_rate || 8000,
                     bucket: d.bucket_size || 1, downsampled: !!d.downsampled, ready: true,
                 };
+                // the frame loop stops once a run is done; a waveform that lands after that still has to show
+                if (!S.running) drawStage();
             })
             .catch(() => { if (S.recWave[name]) S.recWave[name].failed = true; });
     }
@@ -119,7 +127,8 @@
     // Extract the peak slice for [lpMs, lpMs+durMs] from a recording's peaks.
     function slicePeaks(w, lpMs, durMs) {
         if (!w || !w.ready || !w.peaks) return null;
-        const s0 = lpMs * 8, s1 = (lpMs + durMs) * 8;
+        const k = w.rate / 1000;
+        const s0 = lpMs * k, s1 = (lpMs + durMs) * k;
         if (w.downsampled) {
             const b = w.bucket || 1;
             const i0 = Math.max(0, Math.floor(s0 / b) * 2);
@@ -142,7 +151,7 @@
         const rect = stage.getBoundingClientRect();
         if (rect.width < 2) return;   // tab hidden - wait for the ResizeObserver
         CW = rect.width;
-        CH = STAGE_H;
+        CH = stageGeom().h;
         dpr = window.devicePixelRatio || 1;
         stage.width = Math.round(CW * dpr);
         stage.height = Math.round(CH * dpr);
@@ -184,6 +193,76 @@
         ctx.closePath();
     }
 
+    // A narrow (phone) stage is shorter, and the source card gives its caption a line of its own
+    // (`head` = card top to waveform top).
+    function stageGeom() {
+        return CW < 560
+            ? { narrow: true, h: 498, srcY: 46, srcH: 156, outY: 306, outH: 112, head: 48 }
+            : { narrow: false, h: STAGE_H, srcY: 46, srcH: 168, outY: 372, outH: 132, head: 34 };
+    }
+
+    // Recording-name row under the output card: one label per run of slices cut from the same recording.
+    // outSegs keeps the last drawn runs (canvas px) for the hover / tap tooltip.
+    let outSegs = [];
+    const REC_ROW_H = 18;
+
+    function fitText(s, maxW) {
+        if (ctx.measureText(s).width <= maxW) return s;
+        for (let n = s.length - 1; n >= 2; n--) {
+            const t = s.slice(0, n) + "…";
+            if (ctx.measureText(t).width <= maxW) return t;
+        }
+        return "";
+    }
+
+    function drawRecNames(x, y, w) {
+        const iw = w - 16, ix = x + 8, total = S.outMaxSamp;
+        const segs = [];
+        for (const sl of S.outSlices) {
+            const last = segs[segs.length - 1];
+            if (last && last.rec === sl.rec) { last.t1 = sl.t + sl.durSamp; last.n += sl.run || 1; continue; }
+            segs.push({ rec: sl.rec, t0: sl.t, t1: sl.t + sl.durSamp, n: sl.run || 1 });
+        }
+        // a slice's length is its source length; the engine can shorten it in the output (the opening pause),
+        // so a segment ends where the next one starts
+        for (let i = 0; i + 1 < segs.length; i++) {
+            if (segs[i + 1].t0 > segs[i].t0) segs[i].t1 = Math.min(segs[i].t1, segs[i + 1].t0);
+        }
+        ctx.font = "10px Recursive, ui-monospace, monospace";
+        ctx.textBaseline = "alphabetic";
+        let lastRight = -Infinity;
+        outSegs = segs.map((s) => {
+            const x0 = ix + (s.t0 / total) * iw, x1 = ix + (s.t1 / total) * iw;
+            ctx.fillStyle = recColorL(s.rec);
+            ctx.fillRect(x0 + 1, y + 2, Math.max(1, x1 - x0 - 2), 2);
+            const label = fitText(s.rec, x1 - x0 - 4);
+            const lx = label ? (x0 + x1) / 2 - ctx.measureText(label).width / 2 : 0;
+            if (label && lx > lastRight + 3) {
+                ctx.fillStyle = PAL.text;
+                ctx.fillText(label, lx, y + 15);
+                lastRight = lx + ctx.measureText(label).width;
+            }
+            return { x0, x1, rec: s.rec, n: s.n };
+        });
+    }
+
+    function recTip(e) {
+        const tip = $("live-rec-tip");
+        if (!tip) return;
+        const r = stage.getBoundingClientRect();
+        const px = e.clientX - r.left, py = e.clientY - r.top;
+        const g = stageGeom();
+        const seg = py >= g.outY && py <= g.outY + g.outH + REC_ROW_H + 4
+            ? outSegs.find((s) => px >= s.x0 && px < s.x1) : null;
+        if (!seg) { tip.hidden = true; return; }
+        tip.innerHTML = `<b>${esc(seg.rec)}</b> <span>${seg.n} half-phone${seg.n === 1 ? "" : "s"}</span>`;
+        tip.hidden = false;
+        const wrap = stage.parentElement.getBoundingClientRect();
+        const left = Math.min(Math.max(0, e.clientX - wrap.left - tip.offsetWidth / 2), wrap.width - tip.offsetWidth);
+        tip.style.left = left + "px";
+        tip.style.top = (r.top - wrap.top + g.outY + g.outH + REC_ROW_H + 6) + "px";
+    }
+
     function drawStage() {
         if (!ctx) return;
         ctx.clearRect(0, 0, CW, CH);
@@ -192,21 +271,22 @@
 
         const PAD = 10;
         const innerW = CW - PAD * 2;
-        const srcY = 46, srcH = 168;
-        const outY = 372, outH = 132;
+        const { srcY, srcH, outY, outH } = stageGeom();
 
         // ---- section labels ----
         ctx.textBaseline = "alphabetic";
-        ctx.font = "11px 'Segoe UI', sans-serif";
+        ctx.font = "11px Recursive, system-ui, sans-serif";
         ctx.fillStyle = PAL.dim;
-        ctx.fillText("SOURCE RECORDING  (the .vdb block we cut from)", PAD, 24);
-        ctx.fillText("SYNTHESIZED OUTPUT  (chosen slices, stitched)", PAD, outY - 14);
+        const srcLabel = "Source recording: the .vdb block each unit is cut from";
+        ctx.fillText(ctx.measureText(srcLabel).width <= innerW ? srcLabel : "Source recording (.vdb block)", PAD, 24);
+        ctx.fillText("Output: the chosen slices, stitched", PAD, outY - 14);
 
         const wb = computeWordBounds();
         drawSource(PAD, srcY, innerW, srcH);
         drawTransit(PAD, srcY, innerW, srcH, outY, outH);
         drawOutput(PAD, outY, innerW, outH, wb);
-        drawLegend(PAD, outY + outH + 16, innerW);
+        drawRecNames(PAD, outY + outH, innerW);
+        drawLegend(PAD, outY + outH + REC_ROW_H + 16, innerW);
     }
 
     function drawSource(x, y, w, h) {
@@ -220,7 +300,7 @@
         const recName = a ? a.data.rec_name : S.activeRec;
         if (!recName || recName === "?") {
             ctx.fillStyle = PAL.dim;
-            ctx.font = "13px 'Segoe UI', sans-serif";
+            ctx.font = "13px Recursive, system-ui, sans-serif";
             ctx.fillText(S.streamDone ? "" : "waiting for the first pick…", x + 14, y + h / 2);
             return;
         }
@@ -232,24 +312,26 @@
         // Header: recording name + phone + total duration. Measure the name
         // width WHILE the monospace font is active (before switching fonts),
         // otherwise the follow-on text overlaps the name.
-        ctx.font = "600 13px 'Cascadia Code', monospace";
+        ctx.font = "600 13px Recursive, ui-monospace, monospace";
         ctx.fillStyle = recColorL(recName);
         ctx.fillText(recName, x + 12, y + 20);
         const nameW = ctx.measureText(recName).width;
+        const G = stageGeom();
         if (a) {
-            ctx.font = "11px 'Segoe UI', sans-serif";
+            ctx.font = "11px Recursive, system-ui, sans-serif";
             ctx.fillStyle = PAL.text;
-            const durTot = w0 && w0.total ? (w0.total / 8000).toFixed(2) + "s" : "";
+            const durTot = w0 && w0.ready && w0.total ? (w0.total / w0.rate).toFixed(2) + "s" : "";
             const sub = a.phase === "full"
                 ? `▶ playing full recording…  ${durTot}`
                 : `extracting ${a.data.phone || "?"}  ·  ${a.data.lp}–${a.data.lp + a.data.dur} ms  ${durTot ? "of " + durTot : ""}`;
-            ctx.fillText(sub, x + 12 + nameW + 18, y + 20);
+            if (G.narrow) ctx.fillText(sub, x + 12, y + 38);
+            else ctx.fillText(sub, x + 12 + nameW + 18, y + 20);
         }
 
-        const wy = y + 34, wh = h - 46;
+        const wy = y + G.head, wh = h - G.head - 12;
         // Full recording waveform (dimmed outside the trim window).
         if (w0 && w0.ready) {
-            const totMs = w0.total / 8;
+            const totMs = w0.total / (w0.rate / 1000);
             // Walkthrough "play the whole block" phase: full waveform bright,
             // with a playhead sweeping it in time with the audio.
             if (a && a.phase === "full") {
@@ -285,10 +367,10 @@
                 drawWave(w0.peaks, w0.maxAbs, x + 8, wy, w - 16, wh, PAL.wave);
             }
         } else if (w0 && w0.failed) {
-            ctx.fillStyle = PAL.dim; ctx.font = "12px 'Segoe UI'";
+            ctx.fillStyle = PAL.dim; ctx.font = "12px Recursive, system-ui, sans-serif";
             ctx.fillText("(waveform unavailable)", x + 14, wy + wh / 2);
         } else {
-            ctx.fillStyle = PAL.dim; ctx.font = "12px 'Segoe UI'";
+            ctx.fillStyle = PAL.dim; ctx.font = "12px Recursive, system-ui, sans-serif";
             ctx.fillText("loading recording…", x + 14, wy + wh / 2);
         }
     }
@@ -310,19 +392,21 @@
         const rec = a.data.rec_name;
         const w0 = S.recWave[rec];
         if (!w0 || !w0.ready) return;
-        const totMs = w0.total / 8;
+        const totMs = w0.total / (w0.rate / 1000);
         const srcX = x + 8 + (a.data.lp / totMs) * (sw - 16);
         const srcW = Math.max(6, (a.data.dur / totMs) * (sw - 16));
-        const srcYmid = sy + 34 + (sh - 46) / 2;
+        const head = stageGeom().head;
+        const srcYmid = sy + head + (sh - head - 12) / 2;
 
+        // `t` counts output samples, `dur` is ms
         const tgtX = x + 8 + (a.data.t / S.outMaxSamp) * (sw - 16);
-        const tgtW = Math.max(6, (a.data.dur * 8 / S.outMaxSamp) * (sw - 16));
+        const tgtW = Math.max(6, (a.data.dur * S.sampleRate / 1000 / S.outMaxSamp) * (sw - 16));
         const tgtYmid = oy + oh / 2;
 
         const cx = lerp(srcX, tgtX, fp);
         const cy = lerp(srcYmid, tgtYmid, fp);
         const cw = lerp(srcW, tgtW, fp);
-        const chh = lerp(sh - 46, oh, fp);
+        const chh = lerp(sh - head - 12, oh, fp);
 
         ctx.save();
         ctx.globalAlpha = 0.9;
@@ -375,8 +459,8 @@
             const bx = ix + (sl.t / total) * iw;
             const bw = Math.max(2, (sl.durSamp / total) * iw);
             const wi = (sl.wordIdx == null) ? -1 : sl.wordIdx;
-            const dark  = wi < 0 ? "hsl(240, 6%, 32%)" : wordColorD(wi);
-            const light = wi < 0 ? "hsl(240, 8%, 55%)" : wordColorL(wi);
+            const dark  = wi < 0 ? PAL.waveDim : wordColorD(wi);
+            const light = wi < 0 ? PAL.dim : wordColorL(wi);
             ctx.fillStyle = dark;
             ctx.globalAlpha = 0.55; ctx.fillRect(bx, iy, bw, ih); ctx.globalAlpha = 1;
             if (sl.peaks) drawWave(sl.peaks, sl.maxAbs, bx, iy, bw, ih, light);
@@ -390,22 +474,22 @@
             if (b.s0 == null) continue;
             const bx0 = ix + (b.s0 / total) * iw;
             const bx1 = ix + ((b.s1 != null ? b.s1 : total) / total) * iw;
-            ctx.strokeStyle = "rgba(192,151,111,0.45)"; ctx.lineWidth = 1;
+            ctx.strokeStyle = Theme.alpha("pick", 0.5); ctx.lineWidth = 1;
             ctx.beginPath(); ctx.moveTo(bx0, iy); ctx.lineTo(bx0, iy + ih); ctx.stroke();
-            ctx.font = "600 11px 'Cascadia Code', monospace";
+            ctx.font = "600 11px Recursive, ui-monospace, monospace";
             const tw = ctx.measureText(b.text).width;
             const cx = (bx0 + bx1) / 2;
             if (bx1 - bx0 > tw + 10) {
                 const lx = cx - tw / 2;
-                ctx.fillStyle = "rgba(30,30,36,0.82)";
+                ctx.fillStyle = Theme.alpha("canvas", 0.85);
                 roundRect(lx - 5, y + 3, tw + 10, 15, 3); ctx.fill();
                 ctx.fillStyle = wordColorL(b.idx);
                 ctx.fillText(b.text, lx, y + 14);
             } else if (bx1 - bx0 > 12) {
-                ctx.fillStyle = "rgba(30,30,36,0.82)";
+                ctx.fillStyle = Theme.alpha("canvas", 0.85);
                 roundRect(bx0 + 1, y + 3, 32, 15, 3); ctx.fill();
                 ctx.fillStyle = wordColorL(b.idx);
-                ctx.font = "9px 'Cascadia Code', monospace";
+                ctx.font = "9px Recursive, ui-monospace, monospace";
                 ctx.fillText(b.text.slice(0, 4), bx0 + 4, y + 14);
             }
         }
@@ -418,7 +502,7 @@
         }
 
         if (!S.outSlices.length) {
-            ctx.fillStyle = PAL.dim; ctx.font = "12px 'Segoe UI'";
+            ctx.fillStyle = PAL.dim; ctx.font = "12px Recursive, system-ui, sans-serif";
             ctx.fillText("output builds here as slices land…", ix + 6, y + h / 2);
         }
     }
@@ -427,7 +511,7 @@
     // always match, even while words are still landing).
     function drawLegend(x, y, w) {
         if (!S.words.length) return;
-        ctx.font = "10px 'Cascadia Code', monospace";
+        ctx.font = "10px Recursive, ui-monospace, monospace";
         ctx.textBaseline = "middle";
         const maxRight = x + w;
         let cx = x, cy = y + 6, line = 0;
@@ -460,8 +544,10 @@
         const label = document.createElement("div");
         label.className = "lt-slot-label"; label.textContent = "·";
         col.appendChild(label);
-        $("live-lattice").appendChild(col);
-        col.scrollIntoView({ behavior: "smooth", inline: "end", block: "nearest" });
+        const lat = $("live-lattice");
+        lat.appendChild(col);
+        // sideways only: scrollIntoView would also scroll the page down to the lattice, away from the stage
+        lat.scrollTo({ left: lat.scrollWidth, behavior: "smooth" });
         S.slots[d.slot] = { col, plot, label, cands: {} };
         S.counts.slots++; setCounts();
     }
@@ -532,9 +618,11 @@
         S.seenRec = {}; S.words = [];
         S.slots = {}; S.recWave = {}; S.anim = null; S.activeRec = null;
         S.outSlices = []; S.outMaxSamp = 1; S.outputWave = null;
+        $("live-rec-tip").hidden = true;
         S.audio = null; S.audioPlaying = false;
         S.counts = { slots: 0, cands: 0, picks: 0, units: 0 };
         S.viterbiCost = null; S.total = 0; S.shown = 0; S.act = null; S.acc = 0;
+        S.mode = null; S.failed = false;
         $("live-lattice").innerHTML = "";
         $("live-ticker").innerHTML = "";
         $("live-audio").innerHTML = "";
@@ -549,8 +637,12 @@
         const act = { stage: ev.stage, data: d, dur: ACT_MS[ev.stage] || 0, el: 0 };
         switch (ev.stage) {
             case "meta":
-                act.start = () => { S.sampleRate = d.sample_rate || 8000;
-                    ticker("meta", ` ${(d.n_units || 0).toLocaleString()} units · ${d.n_phrases} phrase(s) · ${d.sample_rate} Hz`); };
+                act.start = () => { S.sampleRate = d.sample_rate || 8000; S.mode = d.mode || null;
+                    const s2 = d.mode && d.mode.s2m ? " · Speechify 2 mode" : "";
+                    ticker("meta", ` ${(d.n_units || 0).toLocaleString()} units · ${d.n_phrases} phrase(s) · ${d.sample_rate} Hz${s2}`); };
+                break;
+            case "error":
+                act.start = () => { S.failed = true; setStatus(d.message || "spfy stopped", "err"); };
                 break;
             case "phrase":
                 act.start = () => { S.phraseIdx = d.idx;
@@ -637,7 +729,7 @@
     function commitSlice(d) {
         const w0 = S.recWave[d.rec_name];
         const run = d.run || 1;
-        const durSamp = (d.dur || 0) * 8;
+        const durSamp = (d.dur || 0) * S.sampleRate / 1000;
         const durMs = d.dur || 0;
         // `ws` = the engine's word index for EVERY slot of this WSOLA push
         // (-1 = silence). A run batched across a word boundary (e.g. the two
@@ -730,7 +822,8 @@
         if (idle()) {
             S.running = false; S.lastT = 0;
             if (S.streamDone && !S.queue.length && !S.act) {
-                setStatus(`Done - ${S.counts.units} units stitched from ${countRecs()} recordings`, "ok");
+                const how = typeof SynthOpts !== "undefined" && S.mode ? ` (${SynthOpts.describe(S.mode)})` : "";
+                if (!S.failed) setStatus(`Done - ${S.counts.units} units stitched from ${countRecs()} recordings${how}`, "ok");
                 const btn = $("live-run-btn"); btn.disabled = false; btn.textContent = "Run Live Trace";
             }
         } else {
@@ -760,7 +853,7 @@
         if (S.audioBuf[name] || S.audioBufLoading[name]) return;
         S.audioBufLoading[name] = true;
         const voice = (document.getElementById("voice-select") || {}).value || "tom";
-        fetch(`/api/vdb/audio/${encodeURIComponent(name)}.wav?voice=${encodeURIComponent(voice)}`)
+        fetch(`/api/vdb/audio/${encodeURIComponent(name)}.wav?voice=${encodeURIComponent(voice)}${vdbQuery()}`)
             .then((r) => r.ok ? r.arrayBuffer() : null)
             .then((ab) => ab ? S.actx.decodeAudioData(ab) : null)
             .then((buf) => { if (buf) S.audioBuf[name] = buf; })
@@ -849,11 +942,15 @@
         const text = ($("live-text").value || "").trim();
         if (!text) return;
         const voice = (document.getElementById("voice-select") || {}).value || "tom";
+        const opts = typeof SynthOpts !== "undefined" ? SynthOpts.request() : { vdb: null };
+        const query = typeof SynthOpts !== "undefined" ? SynthOpts.query() : "";
 
         // Unlock audio on this user gesture; drop decoded buffers if the voice
-        // changed (a new corpus means new recordings).
+        // or its bank changed (a new corpus means new recordings).
         ensureAudioCtx();
-        if (voice !== S.audioVoice) { S.audioBuf = {}; S.audioBufLoading = {}; S.audioVoice = voice; }
+        S.vdb = opts.vdb || null;
+        const bank = `${voice}|${S.vdb || ""}`;
+        if (bank !== S.audioVoice) { S.audioBuf = {}; S.audioBufLoading = {}; S.audioVoice = bank; }
 
         reset();
         S.playing = true; S.streamDone = false; S.skip = false;
@@ -861,7 +958,7 @@
         $("live-pause-btn").textContent = "⏸ Pause";
         setStatus("Synthesizing - streaming events…", "run");
 
-        const es = new EventSource(`/api/synth/stream?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}`);
+        const es = new EventSource(`/api/synth/stream?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}${query}`);
         S.es = es;
         es.onmessage = (e) => {
             let obj; try { obj = JSON.parse(e.data); } catch (err) { return; }
@@ -946,6 +1043,7 @@
         ctx = stage.getContext("2d");
         resizeStage();
         window.addEventListener("resize", () => { resizeStage(); drawStage(); });
+        document.addEventListener("vizthemechange", drawStage);
         // The tab starts hidden (display:none → clientWidth 0), so the canvas
         // can't be measured at load. A ResizeObserver re-measures and redraws
         // the instant the tab is shown (and on any later resize) - this is what
@@ -955,6 +1053,10 @@
             new ResizeObserver(() => { resizeStage(); drawStage(); }).observe(stage.parentElement);
         }
         drawStage();
+        // full recording name for a segment: hover with a mouse, tap with a finger
+        stage.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") recTip(e); });
+        stage.addEventListener("pointerdown", recTip);
+        stage.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") $("live-rec-tip").hidden = true; });
 
         $("live-run-btn").addEventListener("click", start);
         $("live-text").addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });

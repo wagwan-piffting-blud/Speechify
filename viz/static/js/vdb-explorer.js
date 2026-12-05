@@ -8,6 +8,9 @@ let currentRec = null;
 
 async function loadVdbExplorer() {
     window._vdbLoaded = true;
+    // the previous voice's list and recording must not be clickable, or re-read from another bank, while this loads
+    document.getElementById('rec-list').innerHTML = '';
+    currentRec = null;
     const vi = await voiceInfo();
     const sel = document.getElementById('vdb-file');
     sel.innerHTML = vi.vdbs.map(v => `<option value="${esc(v.file)}" ${v.file === vi.default_vdb ? 'selected' : ''}>${esc(v.file)} · ${v.rate / 1000} kHz ${esc(v.kind)}</option>`).join('');
@@ -32,7 +35,7 @@ async function loadRecordings() {
             <span class="dur">${cut}${(rec.duration_ms / 1000).toFixed(1)}s</span>`;
         li.dataset.name = rec.name;
         li.title = `stored id ${rec.file_id ?? '-'} · index position ${rec.index} · ${rec.n_units} units`;
-        li.addEventListener('click', () => selectRecording(rec.name, li, rec.matched_uid));
+        li.addEventListener('click', () => { selectRecording(rec.name, li, rec.matched_uid); revealDetail('rec-detail'); });
         ul.appendChild(li);
     });
     const how = { key: 'matched as a key', name: 'name contains', word: 'word / syllable match' }[data.matched_by] || '';
@@ -103,7 +106,7 @@ function renderRecDetail(rec, highlightUid) {
         <th data-sort="number">start ms</th><th data-sort="number">ms</th><th>pitch s / m / e</th><th>recorded between</th><th>cont.</th><th>play</th></tr></thead><tbody>`;
     rec.units.forEach(u => {
         const ctx = u.ctx ? `${esc(u.ctx[0])} ${esc(u.ctx[1])} _ ${esc(u.ctx[2])} ${esc(u.ctx[3])}` : '';
-        html += `<tr data-uid="${u.uid}" class="${u.after_hole ? 'row-hole' : ''} ${u.uid === highlightUid ? 'row-hit' : ''}"><td class="mono">${uidLink(u.uid)}</td><td>${esc(u.phone)}</td>
+        html += `<tr data-uid="${u.uid}" class="${u.after_hole ? 'row-hole' : ''} ${u.uid === highlightUid ? 'row-hit' : ''}"><td class="mono">${uidLink(u.uid)}</td><td>${phoneChip(u.phone)}</td>
             <td>${u.half_name}${u.parity_differs ? '*' : ''}</td><td class="mono">${u.local_pos}</td><td class="mono">${u.dur}</td>
             <td class="mono" title="${u.f0_start_hz} / ${u.f0_mid_hz} / ${u.f0_end_hz} Hz (estimate)">${u.f0_start} ${u.f0_mid} ${u.f0_end}</td><td class="mono">${ctx}</td>
             <td>${u.continues ? '✓' : (u.after_hole ? '✂' : '–')}</td><td class="play-cell"></td></tr>`;
@@ -137,6 +140,7 @@ async function openRecording(name, highlightUid) {
     if (!window._vdbLoaded) await loadVdbExplorer();
     const li = [...document.querySelectorAll('#rec-list li')].find(l => l.dataset.name === name);
     selectRecording(name, li || null, highlightUid);
+    revealDetail('rec-detail');
 }
 
 // kept for older callers: a stored file id

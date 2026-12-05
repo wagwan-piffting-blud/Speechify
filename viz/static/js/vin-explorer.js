@@ -41,7 +41,7 @@ function renderChunkList() {
         li.title = CHUNK_DESCRIPTIONS[c.tag] || '';
         li.dataset.tag = c.tag;
         li.innerHTML = `<span>${esc(c.tag)}</span><span class="size">${fmtBytes(c.size)}</span>`;
-        li.addEventListener('click', () => selectChunk(c, li));
+        li.addEventListener('click', () => { selectChunk(c, li); revealDetail('chunk-detail'); });
         ul.appendChild(li);
     });
 }
@@ -141,7 +141,7 @@ async function renderHist() {
             <title>value ${b.z_score}: cost ${b.neg_log_p.toFixed(3)}</title></rect>`;
     });
     for (let z = Math.ceil(d.range_start / 10) * 10; z < d.range_start + d.n_bins; z += 10) {
-        html += `<text x="${M + (z - d.range_start) * bw}" y="${H + 14}" fill="#787882" font-size="9" text-anchor="middle">${z}</text>`;
+        html += `<text x="${M + (z - d.range_start) * bw}" y="${H + 14}" class="svg-axis" font-size="9" text-anchor="middle">${z}</text>`;
     }
     document.getElementById('chunk-info').innerHTML = html + '</svg>';
 }
@@ -204,7 +204,7 @@ async function renderUnits() {
     d.items.forEach(u => {
         const ctx = u.ctx ? `<span class="ctx">${esc(u.ctx[0])} ${esc(u.ctx[1])}</span> _ <span class="ctx">${esc(u.ctx[2])} ${esc(u.ctx[3])}</span>` : '';
         html += `<tr class="${u.after_hole ? 'row-hole' : ''}" data-uid="${u.uid}">
-            <td class="mono" data-sort-key="${u.uid}">${uidLink(u.uid)}</td><td>${esc(u.phone)}</td>
+            <td class="mono" data-sort-key="${u.uid}">${uidLink(u.uid)}</td><td>${phoneChip(u.phone)}</td>
             <td title="${u.parity_differs ? 'the engine classes this unit by uid parity as the other half' : ''}">${u.half_name}${u.parity_differs ? '*' : ''}</td>
             <td title="stored file id ${u.file_idx}">${recLink(u.rec_name, u.uid)}</td>
             <td class="mono" data-sort-key="${u.local_pos}">${u.local_pos}</td><td class="mono" data-sort-key="${u.dur}">${u.dur}</td>
@@ -228,6 +228,7 @@ async function renderUnits() {
 async function openUnit(uid) {
     switchTab('vin-explorer');
     if (!window._vinLoaded) await loadVinExplorer();
+    revealDetail('chunk-detail');
     document.querySelectorAll('#chunk-list li').forEach(l => l.classList.toggle('active', l.dataset.tag === 'unit'));
     window._chunk = vinChunks.find(c => c.tag === 'unit') || window._chunk;
     const info = document.getElementById('chunk-info');
@@ -290,7 +291,7 @@ async function renderHash() {
         if (u === '') return;
         const p = await apiJson(`/api/vin/hash/partners?uid=${u}&limit=100`);
         const tab = rows => '<table class="mini"><thead><tr><th>uid</th><th>sound</th><th>cost</th><th>recording</th></tr></thead><tbody>' +
-            rows.map(r => `<tr><td class="mono">${uidLink(r.uid)}</td><td>${esc(r.phone)}</td><td class="mono">${r.cost}</td><td>${recLink(r.rec_name, r.uid)}</td></tr>`).join('') + '</tbody></table>';
+            rows.map(r => `<tr><td class="mono">${uidLink(r.uid)}</td><td>${phoneChip(r.phone)}</td><td class="mono">${r.cost}</td><td>${recLink(r.rec_name, r.uid)}</td></tr>`).join('') + '</tbody></table>';
         out.innerHTML = `<div class="two-col"><div><p>${u} followed by (${p.n_as_left})</p>${tab(p.as_left)}</div><div><p>${u} preceded by (${p.n_as_right})</p>${tab(p.as_right)}</div></div>`;
     });
 }
@@ -333,7 +334,7 @@ function showPrslGroup(x, out) {
     if (!x.candidates) { out.innerHTML = `<p>no list for key ${x.key} (${esc(x.left_name)} | ${esc(x.center_name)} | ${esc(x.right_name)})</p>`; return; }
     out.innerHTML = `<p><b>${esc(x.left_name)} | ${esc(x.center_name)} | ${esc(x.right_name)}</b> key ${x.key}: ${x.n_candidates} candidates${x.n_candidates > x.detail.length ? ', first ' + x.detail.length + ' shown' : ''}</p>
         <div class="table-wrap" style="max-height:44vh"><table class="sortable"><thead><tr><th data-sort="number">rank</th><th data-sort="number">uid</th><th>sound</th><th data-sort="string">recording</th><th data-sort="number">dur</th><th data-sort="number">pitch</th><th>play</th></tr></thead><tbody>` +
-        x.detail.map(c => `<tr data-uid="${c.uid}"><td class="mono">${c.rank}</td><td class="mono">${uidLink(c.uid)}</td><td>${esc(c.phone)}</td><td>${recLink(c.rec_name, c.uid)}</td><td class="mono">${c.dur}</td><td class="mono">${c.f0_mid}</td><td class="play-cell"></td></tr>`).join('') + '</tbody></table></div>';
+        x.detail.map(c => `<tr data-uid="${c.uid}"><td class="mono">${c.rank}</td><td class="mono">${uidLink(c.uid)}</td><td>${phoneChip(c.phone)}</td><td>${recLink(c.rec_name, c.uid)}</td><td class="mono">${c.dur}</td><td class="mono">${c.f0_mid}</td><td class="play-cell"></td></tr>`).join('') + '</tbody></table></div>';
     out.querySelectorAll('tr[data-uid] .play-cell').forEach(td => td.appendChild(playBtn(`/api/vdb/unit_audio/${td.parentElement.dataset.uid}.wav`)));
 }
 
@@ -361,8 +362,8 @@ async function renderCcos() {
         const n = m.labels.length, mx = Math.max(...m.matrix.flat()) || 1, c = 13;
         let svg = `<svg width="${(n + 2) * c + 20}" height="${(n + 2) * c + 20}" class="ccos-svg">`;
         m.labels.forEach((l, i) => {
-            svg += `<text x="${(i + 2) * c + c / 2}" y="${c * 1.5}" font-size="8" text-anchor="middle" fill="#9a9aa6">${esc(l)}</text>
-                    <text x="${c * 1.7}" y="${(i + 2) * c + c * 0.75}" font-size="8" text-anchor="end" fill="#9a9aa6">${esc(l)}</text>`;
+            svg += `<text x="${(i + 2) * c + c / 2}" y="${c * 1.5}" font-size="8" text-anchor="middle" class="svg-label">${esc(l)}</text>
+                    <text x="${c * 1.7}" y="${(i + 2) * c + c * 0.75}" font-size="8" text-anchor="end" class="svg-label">${esc(l)}</text>`;
             m.matrix[i].forEach((v, j) => {
                 svg += `<rect x="${(j + 2) * c}" y="${(i + 2) * c}" width="${c - 1}" height="${c - 1}" fill="hsl(${200 - 200 * v / mx},55%,${18 + 34 * v / mx}%)"><title>${esc(l)} vs ${esc(m.labels[j])}: ${v}</title></rect>`;
             });

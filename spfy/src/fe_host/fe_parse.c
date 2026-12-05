@@ -328,17 +328,23 @@ static int parse_word(parser_t *p, fe_parsed_t *out) {
     memset(w, 0, sizeof(*w));
 
     /* The en-US FE escapes some words as ![...]: "hmm" -> ![hM],
-     * "and/or" -> ![And] ![or]. Keep the bare word. */
+     * "and/or" -> ![And] ![or]. Keep the bare word. An SPR word fed to the
+     * FE comes back the same way with its SPR as the name (`![1lu.0i.2vIl]`),
+     * which is no identifier, so an escaped name runs to its `]`. */
     p_skip_ws(p);
-    int escaped = 0;
     if (p_peek(p) == '!' && p->p + 1 < p->end && p->p[1] == '[') {
         p->p += 2;
-        escaped = 1;
-    }
-    if (p_parse_ident_ex(p, w->text, sizeof(w->text), 1) <= 0) {
+        const char *a = p->p;
+        while (p->p < p->end && *p->p != ']') ++p->p;
+        size_t n = (size_t)(p->p - a);
+        if (!n || p->p >= p->end) { p->err = 1; p->err_msg = "word name"; return 0; }
+        if (n >= sizeof(w->text)) n = sizeof(w->text) - 1;
+        memcpy(w->text, a, n);
+        w->text[n] = '\0';
+        ++p->p;
+    } else if (p_parse_ident_ex(p, w->text, sizeof(w->text), 1) <= 0) {
         p->err = 1; p->err_msg = "word name"; return 0;
     }
-    if (escaped && !p_expect_lit(p, "]")) return 0;
     if (!p_expect_lit(p, "(")) return 0;
     /* Numbers and other text expanded by the FE produce auxiliary words
      * (e.g. */

@@ -63,7 +63,9 @@
 #  include "../fe_host/fe_parse.h"
 
 #include <ctype.h>
+#include <float.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -4309,6 +4311,254 @@ const char *spfy_s2m_model_error(const spfy_voice_t *v, const char *text)
  * half-phones not lining up. */
 static int spfy_text_has_inline_markup(const char *text);
 static char *build_inline_mixed_tagged(spfy_fe_t *fe, const char *text);
+static char *spr_native_text(const char *text);
+
+/* ---- Speechify 2 in the trace stream (--trace-stream) ----
+ * s215_plan writes these after its planning pass, before the audible pass's
+ * "meta", and only while a trace sink is set (SPFY_README.md, "Trace stream").
+ * Per half-phone k of the utterance, in order:
+ *   s2m_slot  {"k","phrase","slot","label","half","tg","n","pick","pick_rank",["swap",]"top"}
+ *             phrase / slot: as the audible pass's slot / pick / unit events
+ *             tg: the stock trees' [duration mean, var, pitch mean, var], null = none
+ *             top: the SPFY_TRACE_TOP (default 20) cheapest candidates by
+ *             local = wE*e + wU*uc + td, each {"uid","local","e","uc","td","z","stay","leave"}
+ *             (z: raw stay score, below 0 = stay; stay / leave: the candidate's stay and
+ *             leave costs); the pick is appended when it ranks lower
+ *   s2m_path  {"k","uid","move","from","cum","prev","stay","jump","trans","leave","land","own"}
+ *             the decoder's step into its pick (spfy_s215_step_t)
+ *   s2m_props {"k","target":[...],"pick":[...]}  learned targets vs the pick's own values
+ * then once:
+ *   s2m_info  {"model","n_units","nprop","n_slots","made","v2_flags","has_jnet","w":{...},"env":[...],["fallback"]} */
+typedef struct { char *p; size_t n, cap; } tsb_t;
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 2, 3)))
+#endif
+static void tsb_addf(tsb_t *b, const char *fmt, ...)
+{
+    va_list ap;
+    for (;;) {
+        size_t room = b->cap - b->n;
+        va_start(ap, fmt);
+        int w = b->p ? vsnprintf(b->p + b->n, room, fmt, ap) : -1;
+        va_end(ap);
+        if (w >= 0 && (size_t)w < room) { b->n += (size_t)w; return; }
+        size_t cap = b->cap ? b->cap * 2u : 4096u;
+        while (w >= 0 && cap - b->n <= (size_t)w) cap *= 2u;
+        char *t = (char *)realloc(b->p, cap);
+        if (!t) return;
+        b->p = t;
+        b->cap = cap;
+    }
+}
+
+static void tsb_num(tsb_t *b, double v, int sig)
+{
+    /* finite (NaN compares false); MinGW's isfinite() narrows a double to float */
+    if (fabs(v) <= DBL_MAX) tsb_addf(b, "%.*g", sig, v);
+    else tsb_addf(b, "null");
+}
+
+static void tsb_str(tsb_t *b, const char *s)
+{
+    tsb_addf(b, "\"");
+    for (; s && *s; ++s) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') tsb_addf(b, "\\%c", c);
+        else if (c < 0x20) tsb_addf(b, "\\u%04x", c);
+        else tsb_addf(b, "%c", c);
+    }
+    tsb_addf(b, "\"");
+}
+
+static void tsb_emit(tsb_t *b, const char *stage)
+{
+    if (b->p) spfy_trace_event(stage, b->p);
+    b->n = 0;
+    if (b->p) b->p[0] = 0;
+}
+
+static const char *s215_label_name(const spfy_s215_t *m, int32_t id)
+{
+    if (!m->labels || id < 0 || (uint32_t)id >= m->nl) return NULL;
+    const char *p = m->labels, *end = m->labels + m->labels_len;
+    for (int32_t i = 0; i < id && p < end; ++i) p += strlen(p) + 1u;
+    return p < end ? p : NULL;
+}
+
+typedef struct { float v; uint32_t c; } s2m_rank_t;
+
+static int s2m_by_local(const void *a, const void *b)
+{
+    const s2m_rank_t *x = (const s2m_rank_t *)a, *y = (const s2m_rank_t *)b;
+    float xv = isfinite(x->v) ? x->v : INFINITY, yv = isfinite(y->v) ? y->v : INFINITY;
+    if (xv < yv) return -1;
+    if (xv > yv) return 1;
+    return (x->c > y->c) - (x->c < y->c);
+}
+
+static void s2m_trace_cand(tsb_t *b, const spfy_s215_slot_t *o, uint32_t c, float local, float td)
+{
+    tsb_addf(b, "{\"uid\":%d,\"local\":", o->cand[c]);
+    tsb_num(b, local, 6);
+    tsb_addf(b, ",\"e\":");
+    tsb_num(b, o->e[c], 6);
+    tsb_addf(b, ",\"uc\":");
+    tsb_num(b, o->uc[c], 6);
+    tsb_addf(b, ",\"td\":");
+    tsb_num(b, td, 6);
+    tsb_addf(b, ",\"z\":");
+    tsb_num(b, o->z[c], 6);
+    tsb_addf(b, ",\"stay\":");
+    tsb_num(b, o->c_stay[c], 6);
+    tsb_addf(b, ",\"leave\":");
+    tsb_num(b, o->c_leave[c], 6);
+    tsb_addf(b, "}");
+}
+
+/* The events of one stretch (slots a .. a+len) of the plan; sl NULL = not prepared. */
+static void s2m_trace_stretch(const spfy_s215_t *mp, const spfy_s215_utt_t *utt, const spfy_s215_slot_t *sl,
+                              size_t a, uint32_t len, const int32_t *picks, const int32_t *dec,
+                              const spfy_s215_step_t *steps)
+{
+    static const char *const MOVES[] = { "none", "start", "stay", "jump", "pair", "drop" };
+    const char *te = spfy_env("SPFY_TRACE_TOP");
+    uint32_t top_n = (te && *te && atoi(te) > 0) ? (uint32_t)atoi(te) : 20u;
+    tsb_t b = { NULL, 0, 0 };
+    for (uint32_t k = 0; k < len; ++k) {
+        size_t K = a + k;
+        const s215_row_t *row = &g_s215_rows[K];
+        const spfy_s215_slot_t *o = sl ? &sl[k] : NULL;
+        uint32_t n = o ? o->n : 0u;
+        int32_t pick = picks[K];
+        s2m_rank_t *rk = n ? (s2m_rank_t *)malloc((size_t)n * sizeof *rk) : NULL;
+        float *td = n ? (float *)malloc((size_t)n * sizeof *td) : NULL;
+        if (n && (!rk || !td)) { free(rk); free(td); rk = NULL; td = NULL; n = 0; }
+        for (uint32_t c = 0; c < n; ++c) {
+            float lc;
+            spfy_s215_cand_cost(mp, o, c, &lc, &td[c]);
+            rk[c].v = lc;
+            rk[c].c = c;
+        }
+        if (n) qsort(rk, n, sizeof *rk, s2m_by_local);
+        int32_t pick_rank = -1;
+        for (uint32_t r = 0; r < n && pick >= 0; ++r)
+            if (o->cand[rk[r].c] == pick) { pick_rank = (int32_t)r; break; }
+
+        const char *lab = (K / 2u < utt->t.n_phones && utt->t.label) ? s215_label_name(mp, utt->t.label[K / 2u]) : NULL;
+        tsb_addf(&b, "{\"k\":%lu,\"phrase\":%u,\"slot\":%u,\"label\":", (unsigned long)K, row->phrase, row->hp);
+        if (lab) tsb_str(&b, lab); else tsb_addf(&b, "null");
+        tsb_addf(&b, ",\"half\":%u,\"tg\":[", (unsigned)(K & 1u));
+        for (int j = 0; j < 4; ++j) {
+            if (j) tsb_addf(&b, ",");
+            tsb_num(&b, row->tg[j], 6);
+        }
+        tsb_addf(&b, "],\"n\":%u,\"pick\":%d,\"pick_rank\":%d", n, pick, pick_rank);
+        if (dec && dec[k] != pick) tsb_addf(&b, ",\"swap\":1");
+        tsb_addf(&b, ",\"top\":[");
+        uint32_t shown = n < top_n ? n : top_n;
+        for (uint32_t r = 0; r < shown; ++r) {
+            if (r) tsb_addf(&b, ",");
+            s2m_trace_cand(&b, o, rk[r].c, rk[r].v, td[rk[r].c]);
+        }
+        if (pick_rank >= (int32_t)shown) {
+            if (shown) tsb_addf(&b, ",");
+            s2m_trace_cand(&b, o, rk[pick_rank].c, rk[pick_rank].v, td[rk[pick_rank].c]);
+        }
+        tsb_addf(&b, "]}");
+        tsb_emit(&b, "s2m_slot");
+        free(rk);
+        free(td);
+
+        if (steps && dec && steps[k].move != SPFY_S215_MV_NONE) {
+            const spfy_s215_step_t *s = &steps[k];
+            const int mv = (s->move >= 0 && s->move <= SPFY_S215_MV_DROP) ? s->move : 0;
+            tsb_addf(&b, "{\"k\":%lu,\"uid\":%d,\"move\":\"%s\",\"from\":%d,\"cum\":", (unsigned long)K, dec[k], MOVES[mv],
+                     s->from);
+            tsb_num(&b, s->cum, 6);
+            tsb_addf(&b, ",\"prev\":");
+            tsb_num(&b, s->prev, 6);
+            tsb_addf(&b, ",\"stay\":");
+            tsb_num(&b, s->stay, 6);
+            tsb_addf(&b, ",\"jump\":");
+            tsb_num(&b, s->jump, 6);
+            tsb_addf(&b, ",\"trans\":");
+            tsb_num(&b, s->trans, 6);
+            tsb_addf(&b, ",\"leave\":");
+            tsb_num(&b, s->leave, 6);
+            tsb_addf(&b, ",\"land\":");
+            tsb_num(&b, s->land, 6);
+            tsb_addf(&b, ",\"own\":");
+            tsb_num(&b, s->own, 6);
+            tsb_addf(&b, "}");
+            tsb_emit(&b, "s2m_path");
+        }
+
+        if (utt->props && mp->NPROP) {
+            tsb_addf(&b, "{\"k\":%lu,\"target\":[", (unsigned long)K);
+            for (uint32_t j = 0; j < mp->NPROP; ++j) {
+                if (j) tsb_addf(&b, ",");
+                tsb_num(&b, utt->props[K * mp->NPROP + j], 4);
+            }
+            tsb_addf(&b, "],\"pick\":");
+            if (pick >= 0 && (uint32_t)pick < mp->n_units) {
+                tsb_addf(&b, "[");
+                for (uint32_t j = 0; j < mp->NPROP; ++j) {
+                    if (j) tsb_addf(&b, ",");
+                    tsb_num(&b, mp->uprops[(size_t)pick * mp->NPROP + j], 4);
+                }
+                tsb_addf(&b, "]");
+            } else {
+                tsb_addf(&b, "null");
+            }
+            tsb_addf(&b, "}");
+            tsb_emit(&b, "s2m_props");
+        }
+    }
+    free(b.p);
+}
+
+static void s2m_trace_info(const spfy_s215_t *mp, size_t n_slots, size_t made, const char *fallback)
+{
+    static const char *const ENV[] = {
+        "SPFY_S215_W", "SPFY_S215_WF", "SPFY_S215_WF_FREE", "SPFY_S215_WLOW", "SPFY_S215_WLOW_FREE",
+        "SPFY_S215_WLOW_END", "SPFY_S215_WLOW_VOICED", "SPFY_S215_F0_GAIN", "SPFY_S215_SWAP", "SPFY_S215_MODEL"
+    };
+    const char *base = g_s215_path;
+    for (const char *q = g_s215_path; *q; ++q)
+        if (*q == '/' || *q == '\\') base = q + 1;
+    tsb_t b = { NULL, 0, 0 };
+    tsb_addf(&b, "{\"model\":");
+    tsb_str(&b, base);
+    tsb_addf(&b, ",\"n_units\":%u,\"nprop\":%u,\"n_slots\":%lu,\"made\":%lu,\"v2_flags\":%u,\"has_jnet\":%u,\"w\":{",
+             mp->n_units, mp->NPROP, (unsigned long)n_slots, (unsigned long)made, mp->v2_flags, mp->has_jnet);
+    const struct { const char *k; double v; } W[] = {
+        { "E", mp->w_E }, { "bL", mp->w_bL }, { "U", mp->w_U }, { "T", mp->w_T }, { "jtb", mp->w_jtb },
+        { "jtc", mp->w_jtc }, { "cw", mp->w_cw }, { "P", mp->w_P }, { "J", mp->w_J }, { "Low", mp->w_Low },
+        { "LowFree", mp->w_LowFree }, { "LowVoiced", mp->w_LowVoiced }, { "F", mp->w_F }, { "Free", mp->w_Free },
+        { "f0Gain", mp->w_f0Gain }
+    };
+    for (size_t i = 0; i < sizeof W / sizeof W[0]; ++i) {
+        tsb_addf(&b, "%s\"%s\":", i ? "," : "", W[i].k);
+        tsb_num(&b, W[i].v, 8);
+    }
+    tsb_addf(&b, "},\"env\":[");
+    int first = 1;
+    for (size_t i = 0; i < sizeof ENV / sizeof ENV[0]; ++i) {
+        const char *e = spfy_env(ENV[i]);
+        if (!e || !*e) continue;
+        tsb_addf(&b, "%s\"%s\"", first ? "" : ",", ENV[i]);
+        first = 0;
+    }
+    tsb_addf(&b, "]");
+    if (fallback) {
+        tsb_addf(&b, ",\"fallback\":");
+        tsb_str(&b, fallback);
+    }
+    tsb_addf(&b, "}");
+    tsb_emit(&b, "s2m_info");
+    free(b.p);
+}
 
 static void s215_plan(spfy_voice_t *v, const char *text)
 {
@@ -4332,7 +4582,12 @@ static void s215_plan(spfy_voice_t *v, const char *text)
     g_s215_collect = 0;
     g_s215_busy = 0;
     spfy_wav_close(&null_sink);
-    if (rc != SPFY_OK || !g_s215_rows_n) return;
+    /* the selector's own view of the utterance, for the trace stream */
+    const int tracing = spfy_trace_get_sink() != NULL;
+    if (rc != SPFY_OK || !g_s215_rows_n) {
+        if (tracing) s2m_trace_info(mp, g_s215_rows_n, 0, rc != SPFY_OK ? "the planning pass failed" : "no half-phones");
+        return;
+    }
 
     size_t cap = strlen(text) * 80u + 65536u;
     char *raw = (char *)malloc(cap);
@@ -4341,18 +4596,34 @@ static void s215_plan(spfy_voice_t *v, const char *text)
     float *tg = NULL;
     int32_t *slots = NULL, *picks = NULL;
     size_t n_slots = g_s215_rows_n, made = 0;
+    const char *fallback = "out of memory";
+    char fb_buf[160];
     /* text with \![SPR], \!pN or <pron>: the front end cannot read it; the
      * engine spoke the merged form, so the selector must see that one too */
     const char *tag = raw;
-    if (spfy_text_has_inline_markup(text)) tag = mixed = build_inline_mixed_tagged(v->fe, text);
-    else if (!raw || spfy_fe_text_to_tagged(v->fe, text, raw, cap) <= 0) goto done;
+    char *native = spr_native_text(text);
+    if (native) {
+        int got = raw && spfy_fe_text_to_tagged(v->fe, native, raw, cap) > 0;
+        free(native);
+        fallback = "the front end gave no tagged text";
+        if (!got) goto done;
+    } else if (spfy_text_has_inline_markup(text)) tag = mixed = build_inline_mixed_tagged(v->fe, text);
+    else if (!raw || spfy_fe_text_to_tagged(v->fe, text, raw, cap) <= 0) {
+        fallback = "the front end gave no tagged text";
+        goto done;
+    }
+    fallback = "the front end's tagged text could not be read";
     if (!tag || spfy_s215_parse_fe(mp, tag, strlen(tag), &utt) != SPFY_OK) goto done;
     if ((size_t)utt.t.n_phones * 2u != n_slots) {
         if (synth_is_verbose() || spfy_env("SPFY_S215_DUMP"))
             fprintf(stderr, "s215: the front end gives %u sounds, the engine %zu half-phones; stock selection is used\n",
                     utt.t.n_phones, n_slots);
+        snprintf(fb_buf, sizeof fb_buf, "the front end gives %u sounds, the engine %zu half-phones",
+                 utt.t.n_phones, n_slots);
+        fallback = fb_buf;
         goto done;
     }
+    fallback = "out of memory";
     tg = (float *)malloc(n_slots * 5u * sizeof *tg);
     slots = (int32_t *)malloc(n_slots * sizeof *slots);
     picks = (int32_t *)malloc(n_slots * sizeof *picks);
@@ -4361,7 +4632,9 @@ static void s215_plan(spfy_voice_t *v, const char *text)
         memcpy(tg + i * 5u, g_s215_rows[i].tg, sizeof g_s215_rows[i].tg);
         slots[i] = (int32_t)i;
     }
+    fallback = "the learned targets could not be worked out";
     if (spfy_s215_learned_targets(mp, &utt, tg) != SPFY_OK) goto done;
+    fallback = NULL;
     /* one stretch per phrase of the front end's output */
     for (size_t a = 0, b; a < n_slots; a = b) {
         for (b = a; b < n_slots && utt.phrase[b / 2u] == utt.phrase[a / 2u]; ++b) {}
@@ -4384,7 +4657,11 @@ static void s215_plan(spfy_voice_t *v, const char *text)
                 fclose(cf);
             }
         }
-        if (prepared && spfy_s215_decode(mp, sl, len, picks + a) == SPFY_OK) {
+        spfy_s215_step_t *steps = (tracing && prepared) ? (spfy_s215_step_t *)malloc(len * sizeof *steps) : NULL;
+        int32_t *dec = NULL;
+        if (prepared && spfy_s215_decode_ex(mp, sl, len, picks + a, steps) == SPFY_OK) {
+            if (tracing && (dec = (int32_t *)malloc(len * sizeof *dec)) != NULL)
+                memcpy(dec, picks + a, len * sizeof *dec);
             /* SPFY_S215_SWAP=<file>: "slot unit" lines replace the selector's
              * pick at those half-phones (hearing other units inside a sentence) */
             const char *sw = spfy_env("SPFY_S215_SWAP");
@@ -4403,6 +4680,9 @@ static void s215_plan(spfy_voice_t *v, const char *text)
         } else {
             for (size_t k = a; k < b; ++k) picks[k] = -1;
         }
+        if (tracing) s2m_trace_stretch(mp, &utt, (prepared && dec) ? sl : NULL, a, len, picks, dec, dec ? steps : NULL);
+        free(steps);
+        free(dec);
         spfy_s215_slots_free(sl, len);
         free(sl);
     }
@@ -4434,6 +4714,7 @@ static void s215_plan(spfy_voice_t *v, const char *text)
     if (synth_is_verbose())
         fprintf(stderr, "s215: %zu of %zu half-phones chosen by the learned 2.1.5 selector\n", made, n_slots);
 done:
+    if (tracing) s2m_trace_info(mp, n_slots, made, fallback ? fallback : (made ? NULL : "the selector chose no half-phone"));
     free(raw);
     free(mixed);
     free(tg);
@@ -5572,6 +5853,52 @@ static int spfy_text_has_inline_markup(const char *text)
     return find_inline_token(text, &kind, &te) != NULL;
 }
 
+/* When `\![...]` is the only inline markup, hand it to the DLL FE itself in
+ * one pass. The FE does read SPR, written the way the engine writes every
+ * escape it passes down (four backslashes, as in its `\\\\!SWIespr1`
+ * strings): it keeps the SPR's stress digits (each marks the vowel after it),
+ * draws its own syllable boundaries whatever the dots say, and gives the word
+ * accent and phrasing like any other. Vendor 3.0.5 renders `\![1lu.0i.2vIl]`
+ * mid-sentence byte-identical to "Louisville"; 40/40 SPR renders match the
+ * vendor this way, against 9/24 for the segment-spliced path, which
+ * SPFY_SPR_LEGACY=1 restores (it dropped bare digits and made each plain run
+ * its own sentence). Returns the escaped copy, or NULL when other markup is
+ * present. */
+static char *spr_native_text(const char *text)
+{
+    static int legacy = -1;
+    if (legacy < 0) legacy = spfy_env("SPFY_SPR_LEGACY") != NULL;
+    if (legacy) return NULL;
+    size_t n_spr = 0;
+    for (const char *p = text;;) {
+        int kind; const char *te;
+        const char *t = find_inline_token(p, &kind, &te);
+        if (!t) break;
+        if (kind != SEG_SPR) return NULL;
+        ++n_spr;
+        p = te;
+    }
+    if (!n_spr) return NULL;
+    char *out = (char *)malloc(strlen(text) + 3u * n_spr + 1u);
+    if (!out) return NULL;
+    char *o = out;
+    for (const char *p = text; *p; ) {
+        int kind; const char *te;
+        const char *t = find_inline_token(p, &kind, &te);
+        if (!t) t = te = p + strlen(p);
+        memcpy(o, p, (size_t)(t - p));
+        o += t - p;
+        if (t == te) break;
+        memcpy(o, "\\\\\\", 3);
+        o += 3;
+        memcpy(o, t, (size_t)(te - t));
+        o += te - t;
+        p = te;
+    }
+    *o = '\0';
+    return out;
+}
+
 /* Remove the single `;L-L%` phrase-final boundary tone an in-house-FE core
  * carries when a `<pron>` word is phonemized in isolation, for use when the
  * word is NOT phrase-final in the merged sentence (keeps mid-sentence... */
@@ -6529,6 +6856,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
      * stashed on `v->fe` and retrieved via spfy_fe_get_parsed. */
     {
         spfy_fe_utterance_t *utt_unused = NULL;
+        char *spr_native = NULL;
         const char *tagged_file = spfy_env("SPFY_TAGGED_FILE");
         if (spfy_env("SPFY_FE_RAW_DUMP")) {
             /* Diagnostic: what the DLL FE itself makes of the text WITH its
@@ -6561,6 +6889,9 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
                     "(%zu bytes)\n", tagged_file, trd);
             rc = spfy_fe_synth_tagged(v->fe, tagged, &hints, &utt_unused);
             free(tagged);
+        } else if ((spr_native = spr_native_text(text)) != NULL) {
+            rc = spfy_fe_synth_text(v->fe, spr_native, &hints, &utt_unused);
+            free(spr_native);
         } else if (spfy_text_has_inline_markup(text)) {
             /* Inline pronunciation markup - `\![...]` SPR escapes and/or
              * `<pron ...>` tags - that the DLL FE can't read. */
@@ -10764,6 +11095,35 @@ static void json_str(FILE *fp, const char *s)
     fputc('"', fp);
 }
 
+/* `<dir>/<name><suffix>` into out when that file is there and holds data,
+ * else "". A checkout without Git LFS leaves a ~130-byte pointer where a
+ * 16 kHz bank or a model belongs; offering that to a user only ends in a
+ * load error. */
+static void voice_extra(const spfy_voice_paths *v, const char *suffix, char *out, size_t cap)
+{
+    static const char lfs[] = "version https://git-lfs.github.com/spec/";
+    char head[sizeof lfs - 1];
+    out[0] = '\0';
+    if ((size_t)snprintf(out, cap, "%s%c%s%s", v->dir,
+#ifdef _WIN32
+                         '\\',
+#else
+                         '/',
+#endif
+                         v->name, suffix) >= cap) {
+        out[0] = '\0';
+        return;
+    }
+    FILE *fp = fopen(out, "rb");
+    size_t got = 0;
+    if (fp) {
+        got = fread(head, 1, sizeof head, fp);
+        fclose(fp);
+    }
+    if (!fp || (got == sizeof head && memcmp(head, lfs, sizeof head) == 0))
+        out[0] = '\0';
+}
+
 /* Print every voice the search path can see. Used by --list-voices and by
  * the "no such voice" error, because a name that did not match is only
  * actionable next to the names that would have.
@@ -10793,7 +11153,16 @@ static void print_voice_list(const char *argv0, FILE *fp, int json)
             fputs(",\"vin\":", fp);    json_str(fp, v[i].vin);
             fputs(",\"vdb\":", fp);    json_str(fp, v[i].vdb);
             fputs(",\"vcf\":", fp);    json_str(fp, v[i].vcf);
-            fprintf(fp, ",\"bytes\":%ld}", bytes);
+            fprintf(fp, ",\"bytes\":%ld", bytes);
+            /* What a front end can offer beside the 8 kHz voice: the 16 kHz
+             * bank (--16k), the Speechify 2 model (-2), and whether the
+             * voice turns that mode on by itself (.s2m-enable). */
+            char extra[1100];
+            voice_extra(&v[i], "16.vdb", extra, sizeof extra);
+            fputs(",\"vdb16\":", fp);  json_str(fp, extra);
+            voice_extra(&v[i], ".s215", extra, sizeof extra);
+            fputs(",\"s215\":", fp);   json_str(fp, extra);
+            fprintf(fp, ",\"s2m_default\":%s}", s2m_enable_file(v[i].vin) ? "true" : "false");
         }
         fputs(n ? "\n]}\n" : "]}\n", fp);
         return;

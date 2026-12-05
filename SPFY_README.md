@@ -300,12 +300,48 @@ spfy_synth.exe en-US\tom\tom.vin en-US\tom\tom8.vdb en-US\tom\tom.vcf ^
 | `--version` | version and build kind (`dev-<sha>` or a release stamp) |
 | `--check-update` | check now and print the answer |
 | `--no-update-check` | skip the automatic check for this run |
-| `--trace-stream` | emit the streaming trace used by the replay tools |
+| `--trace-stream` | emit the streaming trace (NDJSON on stdout), see [The trace stream](#the-trace-stream) |
 
 On Windows, pass non-ASCII input through `-f`, not as an argv string. `argv`
 arrives in the ANSI code page, so a UTF-8 IPA `ph` attribute in an SSML
 `<phoneme>` loses every non-ASCII byte before `main()` sees it and produces the
 wrong phonemes, silently. `-f` reads UTF-8 and UTF-16 LE correctly.
+
+### The trace stream
+
+`spfy_synth_trace --trace-stream` (the same engine source built with
+`SPFY_TRACE=1`; `spfy_synth` itself has no trace) writes one JSON object per
+line to stdout, `{"stage":"<name>","data":{...}}`. Pair it with `--silent`.
+Tracing changes nothing that is heard: the WAV is byte-identical with and
+without it. The visualizer's tracers and its MCP server read this stream.
+
+The search, per utterance:
+
+| stage | data |
+|---|---|
+| `meta` | `sample_rate`, `n_units`, `n_phrases` |
+| `phrase` | `idx`, `n_hp` (half-phones), `t` (output sample it starts at) |
+| `word` | `phrase`, `text`, `phones` |
+| `slot` | `slot` (half-phone of the phrase), `phone`, `pool_n` (candidates scored) |
+| `cand` | `slot`, `uid`, `tc` (target cost) |
+| `viterbi` | `phrase`, `total` (path cost), `path_len`, `n_slots` |
+| `pick` | `slot`, `uid`; `anchor` when a whole recorded word or syllable won as one node |
+| `unit` | `slot`, `uid`, `lp` / `dur` (ms in the recording), `t` (output sample), `align`, `run` (consecutive units), `ws` (word index per unit, -1 = silence) |
+| `done` | `samples`, `n_phrases` |
+
+In Speechify 2 mode the learned selector plans the utterance before the audible
+pass, so its events come first, before `meta`. The audible pass then plays its
+picks (one candidate per slot in `cand`). Per half-phone `k` of the utterance
+(silences are not the selector's, so `k` skips them):
+
+| stage | data |
+|---|---|
+| `s2m_slot` | `k`; `phrase` and `slot` (the same slot numbers as the audible pass's `slot` / `pick` / `unit`); `label` (the voice's sound); `half` (0 / 1); `tg` (the stock trees' duration mean, var, pitch mean, var; `null` = none); `n` (candidates); `pick`; `pick_rank` (its place by `local`, 0 = cheapest, -1 = not a candidate); `swap` when `SPFY_S215_SWAP` replaced the pick; `top`: the `SPFY_TRACE_TOP` (default 20) cheapest candidates by `local`, the pick appended when it ranks lower, each `uid`, `local` (= `E`·`e` + `U`·`uc` + `td`), `e` (landing cost), `uc` (unit cost), `td` (distance to the learned targets, weighted), `z` (raw stay score, below 0 = stay), `stay` / `leave` (its stay and leave costs) |
+| `s2m_path` | `k`, `uid`, and how the decoder reached it: `move` (`start` of a run, `stay` in the recording of the unit before, `jump` from another state, `pair` = a jump priced by the voice's join table, `drop` = a unit the model does not keep), `from` (unit of the state before, -1 at a start), `cum` (accumulated path cost), `prev` (that state's), `stay` / `jump` (the two ways in, `null` = not possible; `cum` = the cheaper + `own`), `trans` (what arriving cost beyond `prev`: the stay cost, or the jump's pitch step, join and pair costs with the leave penalty), `leave` (the leave penalty inside it), `land` (`E`·`e`), `own` (`U`·`uc` + `td`) |
+| `s2m_props` | `k`, `target` (the learned targets, all `nprop`), `pick` (the picked unit's own values), 4 significant digits |
+| `s2m_info` | once, after the slots: `model` (file name), `n_units`, `nprop`, `n_slots`, `made` (half-phones the selector chose), `v2_flags`, `has_jnet`, `w` (the weights in use, after `SPFY_S215_W`), `env` (which `SPFY_S215_*` overrides are set), `fallback` when the selector chose nothing and why (the front end and the engine disagreeing on the number of sounds, for one) |
+
+Costs are printed to 6 significant digits; an infinite or missing value is `null`.
 
 ### Voice search order
 
@@ -480,9 +516,19 @@ the pron phones, keeping the accent and boundary tone the FE gave that slot.
 Before 2026-09-28 the text on each side was phonemized as its own sentence, so
 the word before a `<pron>` came out phrase-final (`say` as `.1,H*;L-L%`) and
 function words were unreduced (`it` as `ih t`). `SPFY_INLINE_PRON_LEGACY=1`
-restores the old segment-by-segment path; text containing an SPR escape
-`\![...]` still takes it. Gate: `spfy/test/pron_context_test.py`
-(`--expect-fail` proves it fails on the legacy path).
+restores the old segment-by-segment path; text that mixes an SPR escape
+`\![...]` with `<pron>` or `\!pN` still takes it. Gate:
+`spfy/test/pron_context_test.py` (`--expect-fail` proves it fails on the
+legacy path).
+
+Text whose only markup is `\![...]` goes to the FE as it is (2026-12-05), with
+the escape written the way the engine writes it (`\\\\![...]`). The FE reads SPR
+itself: the stress digits mark the vowel after each, syllable dots are ignored
+(it draws its own boundaries), and the word gets accent and phrasing like any
+other. Vendor 3.0.5 renders `in \![1lu.0i.2vIl] has` byte-identical to `in
+Louisville has`. `SPFY_SPR_LEGACY=1` restores the spliced path, which dropped
+bare stress digits (`l1u0iv2Il`) and made the text before an SPR word its own
+sentence.
 
 When the host lets SAPI parse the XML (`SPF_IS_XML`, which most hosts do),
 the markup never reaches the translator above: SAPI cuts the text at every
@@ -517,7 +563,7 @@ Accepted in plain text on the `spfy_synth` path, alongside the FE's own escapes:
 
 | Tag | Effect |
 |---|---|
-| `\![SPR ...]` | inline phoneme escape, passed to the FE untouched |
+| `\![SPR ...]` | inline phoneme escape, passed to the FE (which reads it the way the engine's does) |
 | `\!pN` | pause, passed through |
 | `\!vpN` / `\!vdN` | volume, percent of the port value / of the server default, from the tagged word onward. `\!vp0` is silence. Both bases are 100 here — there is no API to set either — so the two spellings are currently equivalent |
 | `\!rpN` / `\!rdN` | rate as a **selection** bias, from the tagged word onward |
@@ -1234,6 +1280,8 @@ SPFY_UID_DUMP=<path>|-        NDJSON: candidate pool, pick, and emit position
 SPFY_UID_OVERRIDE=<path>      force specific units in, to hear a hypothesis
 SPFY_WORD_EVENTS_FILE=<path>  word-event sidecar TSV (64-bit SAPI shim)
 SPFY_HOST_TRACE=1             PE loader phase markers + TIB install info
+SPFY_TRACE_TOP=<n>            candidates per half-phone in the trace stream's
+                              s2m_slot events (default 20)
 ```
 
 `SPFY_JOIN_DUMP` and `SPFY_TC_DUMP` write to stderr. Parse merged output or
@@ -1309,7 +1357,25 @@ SPFY_ANCHOR_NO_TAIL=1         truncate an anchor to its half-phone span again,
 SPFY_SPR_NO_FINAL_ACCENT=1    let a phrase-final boundary tone replace the
                               pitch accent in an inline SPR literal instead of
                               riding alongside it (`.1,H*;L-L%`). Byte-neutral,
-                              but costs tom and jill 12 SLOT each
+                              but costs tom and jill 12 SLOT each. Only on the
+                              SPFY_SPR_LEGACY path, or when SPR is mixed with
+                              `\!pN` or `<pron>`
+SPFY_SPR_LEGACY=1             build `\![SPR]` words in spfy and splice them
+                              between front-end runs, as before 2026-12-05.
+                              By default, text whose only markup is SPR goes to
+                              the front end in one pass, the way the engine
+                              hands it down: it keeps the SPR's stress digits
+                              (each marks the vowel after it), draws its own
+                              syllable boundaries whatever the dots say, and
+                              gives the word accent and phrasing like any
+                              other. That is byte-identical to vendor 3.0.5 on
+                              40/40 tom and 7/7 jill SPR renders (the legacy
+                              path: 9/24 and 2/7), e.g. `\![l1u0iv2Il]` and
+                              `\![1lu.0i.2vIl]` mid-sentence and stress swaps
+                              (`\![1pR.0mIt]` / `\![0pR.1mIt]`). Also restores
+                              the old Speechify 2 mode reading of escaped words,
+                              which lost their first syllable's stress
+
 SPFY_ANCHOR_PRUNE_LEGACY=1    anchor histogram prune: divide by norm+best and
                               round rather than divide by norm and truncate
 SPFY_ANCHOR_NO_D_CLAMP=1      skip a candidate's tail units instead of

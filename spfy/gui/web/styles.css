@@ -161,6 +161,25 @@ body {
 }
 .voicebar .micro { flex: 0 0 auto; }
 
+.opts {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+/* A fieldset's legend sits on its border by default; in a flex row it has to
+ * be floated out of that slot to line up with the boxes. */
+.opts legend { float: left; margin-right: 0.25rem; }
+.opts label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+.opts input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--signal-bg); }
+.opts input:disabled { cursor: not-allowed; }
+.opts label:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
+.opts .help { flex-basis: 100%; }
+.opts .help:empty { display: none; }
+
 /* ------------------------------------------------------------------ */
 /* Controls                                                            */
 /* ------------------------------------------------------------------ */

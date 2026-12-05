@@ -243,7 +243,7 @@ def main():
             print("[Phase 3a] Paulina - in-page cross-origin fetch (CORS)")
             cors = drv.execute_async_script("""
                 const cb = arguments[arguments.length - 1];
-                fetch('https://wagspuzzle.space/assets/paulina/paulina.vcf')
+                fetch('https://wagspuzzle.space/assets/spfy_voices/paulina/paulina.vcf')
                   .then(r => cb({ok: r.ok, status: r.status,
                                  len: r.headers.get('content-length')}))
                   .catch(e => cb({error: String(e)}));

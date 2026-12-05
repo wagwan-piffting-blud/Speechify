@@ -2,6 +2,25 @@
 
 const API = '';  // same origin
 
+// Colours for canvas drawing, read from the CSS custom properties (css/main.css) so the light and dark palettes live
+// in one place. A change of the system scheme fires 'vizthemechange' for the canvases to repaint.
+const Theme = {
+    _cs: null,
+    get(name) {
+        if (!this._cs) this._cs = getComputedStyle(document.documentElement);
+        return this._cs.getPropertyValue('--' + name).trim();
+    },
+    alpha(name, a) {
+        const h = this.get(name).replace('#', '');
+        const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+        return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+    },
+    get dark() { return window.matchMedia('(prefers-color-scheme: dark)').matches; },
+};
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    document.dispatchEvent(new Event('vizthemechange'));
+});
+
 function currentVoice() {
     return document.getElementById('voice-select').value || 'en-US/tom';
 }
@@ -51,14 +70,36 @@ function openMatch(m) {
     else openRecording(m.rec_name, m.uid);
 }
 
+// Phone layout (css/main.css, same width): the whole page scrolls instead of each tab, so each tab's scroll position
+// is kept here, and picking an item in a list scrolls its detail (below the list) into view.
+const Narrow = window.matchMedia('(max-width: 760px)');
+const _tabScroll = {};
+
+function revealDetail(id) {
+    if (!Narrow.matches) return;
+    const el = document.getElementById(id);
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (el) el.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
+}
+
 // Tab switching with URL hash routing
 function switchTab(tabId, pushState) {
+    const prev = document.querySelector('.tab-content.active');
+    if (Narrow.matches && prev) _tabScroll[prev.id] = window.scrollY;
     document.querySelectorAll('#tabs .tab').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
     const btn = document.querySelector(`[data-tab="${tabId}"]`);
     if (btn) btn.classList.add('active');
     const panel = document.getElementById(tabId);
     if (panel) panel.classList.add('active');
+    if (Narrow.matches) {
+        if (!prev || prev.id !== tabId) window.scrollTo(0, _tabScroll[tabId] || 0);
+        const nav = document.getElementById('tabs');
+        if (btn) {
+            const nr = nav.getBoundingClientRect(), br = btn.getBoundingClientRect();
+            nav.scrollLeft += (br.left + br.width / 2) - (nr.left + nr.width / 2);
+        }
+    }
 
     if (pushState !== false) {
         const hash = '#' + tabId;
@@ -124,17 +165,19 @@ async function loadVoices() {
     async function describe() {
         if (!info) return;
         try {
-            const o = await apiJson('/api/voice/overview');
+            const o = await voiceInfo();
             info.textContent = `${o.lang} \u00b7 ${o.n_units.toLocaleString()} units \u00b7 ${o.n_recordings.toLocaleString()} recordings`;
         } catch (e) { info.textContent = `error: ${e.message}`; }
     }
     describe();
+    SynthOpts.refresh();
 
     sel.addEventListener('change', () => {
         AudioMgr.stopAll();
         window._voiceInfo = null;
         ['_vinLoaded', '_vdbLoaded', '_treesLoaded', '_voiceLoaded', '_vcfLoaded'].forEach(k => { window[k] = false; });
         describe();
+        SynthOpts.refresh();
         const active = document.querySelector('#tabs .tab.active');
         if (active) active.click();
     });
@@ -145,6 +188,73 @@ async function voiceInfo() {
     if (!window._voiceInfo) window._voiceInfo = apiJson('/api/voice/overview');
     return window._voiceInfo;
 }
+
+// Synthesis options, as the desktop GUI has them (spfy/gui/web/index.js): "16 kHz" uses <voice>16.vdb, "Speechify 2
+// mode" the voice's learned selector <voice>.s215. A box the voice cannot honour is disabled, never silently ignored,
+// and the choice is remembered per voice. Every .synth-opts block on the page shows the same choice.
+const SynthOpts = {
+    voice: null,
+    info: null,    // overview.synth: {vdb16, s215, s2r, s2m_default}
+
+    saved() {
+        let s = null;
+        try { s = JSON.parse(localStorage.getItem(`viz.synth.${this.voice}`) || 'null'); } catch (_) { }
+        return { k16: s ? !!s.k16 : false, s2m: s ? !!s.s2m : !!(this.info && this.info.s2m_default) };
+    },
+
+    store() {
+        const k = document.querySelector('.opt-k16'), m = document.querySelector('.opt-s2m');
+        if (!this.voice || !k || !m) return;
+        try { localStorage.setItem(`viz.synth.${this.voice}`, JSON.stringify({ k16: k.checked, s2m: m.checked })); } catch (_) { }
+    },
+
+    async refresh() {
+        const want = currentVoice();
+        let o;
+        try { o = await voiceInfo(); } catch (_) { return; }
+        if (want !== currentVoice()) return;
+        this.voice = `${o.lang}/${o.name}`;
+        this.info = o.synth || {};
+        const has16 = !!this.info.vdb16, hasModel = !!this.info.s215, s = this.saved();
+        document.querySelectorAll('.opt-k16').forEach(b => { b.disabled = !has16; b.checked = has16 && s.k16; });
+        document.querySelectorAll('.opt-s2m').forEach(b => { b.disabled = !hasModel; b.checked = hasModel && s.s2m; });
+        const missing = [];
+        if (!has16) missing.push(`no 16 kHz bank (${o.name}16.vdb)`);
+        if (!hasModel) missing.push(`no Speechify 2 model (${o.name}.s215)`);
+        document.querySelectorAll('.opt-help').forEach(el => { el.textContent = missing.length ? `${o.name} has ${missing.join(' and ')}.` : ''; });
+        document.querySelectorAll('.opt-s2m').forEach(b => {
+            b.parentElement.title = hasModel ? `${o.name}.s215${this.info.s2m_default ? ', on by default (.s2m-enable)' : ''}` : '';
+        });
+    },
+
+    // what a run is told: k16 as a plain flag; s2m only when it differs from what the voice does by itself, so a
+    // leading `\!s2m` in the text still works for a voice whose mode is off
+    request() {
+        const k = document.querySelector('.opt-k16'), m = document.querySelector('.opt-s2m');
+        const k16 = !!(k && !k.disabled && k.checked);
+        let s2m = null;
+        if (m && !m.disabled && m.checked) s2m = true;
+        else if (this.info && this.info.s2m_default) s2m = false;
+        return { k16, s2m, vdb: k16 ? this.info.vdb16 : null };
+    },
+
+    query() {
+        const r = this.request();
+        return `&k16=${r.k16 ? 1 : 0}` + (r.s2m === null ? '' : `&s2m=${r.s2m ? 1 : 0}`);
+    },
+
+    describe(mode) {
+        if (!mode) return '';
+        return `${mode.k16 ? '16 kHz' : '8 kHz'}${mode.s2m ? ', Speechify 2 mode' : ''}`;
+    },
+};
+
+document.addEventListener('change', e => {
+    const cls = ['opt-k16', 'opt-s2m'].find(c => e.target.classList && e.target.classList.contains(c));
+    if (!cls) return;
+    document.querySelectorAll('.' + cls).forEach(b => { b.checked = e.target.checked; });
+    SynthOpts.store();
+});
 
 // Helper: format bytes
 function fmtBytes(n) {
@@ -297,7 +407,14 @@ const _sortObserver = new MutationObserver(() => {
 _sortObserver.observe(document.body, { childList: true, subtree: true });
 
 document.getElementById('jump-btn')?.addEventListener('click', () => jumpTo(document.getElementById('jump-input').value));
-document.getElementById('jump-input')?.addEventListener('keydown', e => { if (e.key === 'Enter') jumpTo(e.target.value); });
+document.getElementById('jump-input')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') jumpTo(e.target.value);
+    if (e.key === 'Escape') document.getElementById('jump-result').innerHTML = '';
+});
+// the matches open as a drop-down over the page: any click outside the jump box closes it
+document.addEventListener('click', e => {
+    if (!e.target.closest('#jump-box')) document.getElementById('jump-result').innerHTML = '';
+});
 
 // Boot
 loadVoices().then(() => {

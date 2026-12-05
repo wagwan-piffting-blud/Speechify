@@ -3,34 +3,43 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
     <title>Speechify Engine Visualizer</title>
+    <link rel="preload" href="/static/fonts/recursive-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/static/css/main.css">
 </head>
 <body>
-    <header>
-        <h1>Speechify Engine Visualizer</h1>
+    <header class="topbar">
+        <div class="brand">
+            <svg class="brand-mark" width="22" height="18" viewBox="0 0 22 18" aria-hidden="true">
+                <rect x="0" y="6" width="4" height="6" rx="1.5" fill="var(--ph-sil)"/>
+                <rect x="6" y="1" width="4" height="16" rx="1.5" fill="var(--ph-vowel)"/>
+                <rect x="12" y="4" width="4" height="10" rx="1.5" fill="var(--ph-fric)"/>
+                <rect x="18" y="7" width="4" height="4" rx="1.5" fill="var(--ph-stop)"/>
+            </svg>
+            <span class="brand-name">Speechify <span>visualizer</span></span>
+        </div>
         <div id="voice-selector">
-            <label for="voice-select">Voice:</label>
-            <select id="voice-select"></select>
+            <label for="voice-select" class="sr-only">Voice</label>
+            <select id="voice-select" title="Voice"></select>
             <span id="voice-info"></span>
         </div>
+        <nav id="tabs" aria-label="Views">
+            <button class="tab active" data-tab="vin-explorer" title="The voice index: units, features, costs">VIN</button>
+            <button class="tab" data-tab="trees" title="Pitch and duration trees">Trees</button>
+            <button class="tab" data-tab="vdb-explorer" title="The recordings: waveforms, units, cuts">VDB</button>
+            <button class="tab" data-tab="vcf-explorer" title="Selector weights and cost matrices">VCF</button>
+            <button class="tab" data-tab="voice-files" title="What the voice folder holds">Voice files</button>
+            <button class="tab" data-tab="synth-tracer" title="Run spfy and inspect every unit it chose">Synthesis</button>
+            <button class="tab" data-tab="live-tracer" title="Watch spfy choose and stitch units">Live trace</button>
+        </nav>
         <div id="jump-box">
-            <input id="jump-input" type="text" placeholder="Jump to: recording name, uid:N, id:N, #N, a number, a word"
+            <input id="jump-input" type="text" placeholder="Jump to a recording, uid:N, id:N, #N, a word"
                    title="uid:N = unit, id:N = stored file id, #N = position in the vdb index. A bare number shows every reading that exists.">
             <button id="jump-btn">Go</button>
             <span id="jump-result"></span>
         </div>
     </header>
-
-    <nav id="tabs">
-        <button class="tab active" data-tab="vin-explorer">VIN Explorer</button>
-        <button class="tab" data-tab="trees">Trees</button>
-        <button class="tab" data-tab="vdb-explorer">VDB Explorer</button>
-        <button class="tab" data-tab="vcf-explorer">VCF</button>
-        <button class="tab" data-tab="voice-files">Voice</button>
-        <button class="tab" data-tab="synth-tracer">Synthesis Tracer</button>
-        <button class="tab" data-tab="live-tracer">Live Tracer</button>
-    </nav>
 
     <main>
         <!-- Tab 1: VIN Explorer -->
@@ -70,7 +79,7 @@
                            title="part of a name; uid:N = the recording holding unit N; id:N = stored file id; #N = position in the vdb index; a word or syllable">
                     <select id="vdb-file" title="which audio file of the voice to show and play"></select>
                     <div class="rec-sort-controls">
-                        <span style="font-size:10px;color:var(--text-dim)">Sort:</span>
+                        <span class="sort-label">Sort</span>
                         <button class="sort-btn active" data-sort="name" data-label="Name">Name</button>
                         <button class="sort-btn" data-sort="duration" data-label="Duration">Duration</button>
                         <button class="sort-btn" data-sort="index" data-label="Index">Index</button>
@@ -113,6 +122,13 @@
                 <input id="synth-text" type="text" placeholder="Enter text to synthesize..."
                        value="The weather today will be partly cloudy.">
                 <button id="synth-btn">Synthesize</button>
+                <!-- Same choice in both tracer tabs, remembered per voice; a box is enabled only when the voice has
+                     the file it needs, and opt-help names the one that is missing. -->
+                <span class="synth-opts">
+                    <label><input type="checkbox" class="opt-k16" disabled> 16 kHz</label>
+                    <label><input type="checkbox" class="opt-s2m" disabled> Speechify 2 mode</label>
+                    <span class="opt-help"></span>
+                </span>
                 <span id="synth-tracer-status" class="lt-status">Runs our own engine, spfy</span>
             </div>
             <div id="synth-timeline"></div>
@@ -126,19 +142,28 @@
                 <input id="live-text" type="text" placeholder="Enter text to synthesize..."
                        value="The quick brown fox jumps.">
                 <button id="live-run-btn">Run Live Trace</button>
-                <span class="lt-speed-ctl">
-                    Speed
+                <span class="synth-opts">
+                    <label><input type="checkbox" class="opt-k16" disabled> 16 kHz</label>
+                    <label><input type="checkbox" class="opt-s2m" disabled> Speechify 2 mode</label>
+                    <span class="opt-help"></span>
+                </span>
+                <span class="tool-group lt-speed-ctl">
+                    <label for="live-speed">Speed</label>
                     <input id="live-speed" type="range" min="0.1" max="4" step="0.05" value="0.5">
                     <span id="live-speed-val">0.50×</span>
                 </span>
-                <span class="lt-audio-ctl">
+                <span class="tool-group lt-audio-ctl">
                     Audio
-                    <button class="lt-aud-btn" data-aud="off">Off</button>
-                    <button class="lt-aud-btn active" data-aud="blips">Blips</button>
-                    <button class="lt-aud-btn" data-aud="walk">Walkthrough</button>
+                    <span class="seg" role="group" aria-label="Audio">
+                        <button class="lt-aud-btn" data-aud="off">Off</button>
+                        <button class="lt-aud-btn active" data-aud="blips">Blips</button>
+                        <button class="lt-aud-btn" data-aud="walk">Walkthrough</button>
+                    </span>
                 </span>
-                <button id="live-pause-btn">⏸ Pause</button>
-                <button id="live-instant-btn">⏭ Skip</button>
+                <span class="tool-group">
+                    <button id="live-pause-btn">⏸ Pause</button>
+                    <button id="live-instant-btn">⏭ Skip</button>
+                </span>
                 <span id="live-status" class="lt-status">…</span>
             </div>
 
@@ -156,6 +181,7 @@
             <div class="lt-main">
                 <section class="lt-stage-wrap">
                     <canvas id="live-stage"></canvas>
+                    <div id="live-rec-tip" class="lt-tip" role="tooltip" hidden></div>
                 </section>
                 <aside class="lt-ticker-wrap">
                     <h3>Core lookups (live)</h3>
@@ -166,8 +192,11 @@
             <!-- Supporting: the Viterbi candidate search -->
             <div class="lt-lattice-section">
                 <div class="lt-legend">
-                    Candidate search - each column is a half-phone; dots are units the engine
-                    scored (green = low target cost, red = high); gold = the Viterbi pick.
+                    Candidate search: one column per half-phone, one dot per unit the engine scored, coloured by target cost
+                    <span class="sw" style="background:hsl(130,75%,48%)"></span>low
+                    <span class="sw" style="background:hsl(55,85%,50%)"></span>mid
+                    <span class="sw" style="background:hsl(0,80%,58%)"></span>high
+                    <span class="sw" style="background:var(--pick)"></span>the Viterbi pick
                 </div>
                 <div id="live-lattice" class="lt-lattice"></div>
             </div>

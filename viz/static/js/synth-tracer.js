@@ -5,14 +5,18 @@ function recColor(name) {
     let hash = 0;
     for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
     const h = ((hash % 360) + 360) % 360;
-    return `hsl(${h}, 45%, 42%)`;
+    return Theme.dark ? `hsl(${h}, 62%, 46%)` : `hsl(${h}, 68%, 52%)`;
 }
 function recColorBright(name) {
     let hash = 0;
     for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
     const h = ((hash % 360) + 360) % 360;
-    return `hsl(${h}, 55%, 62%)`;
+    return Theme.dark ? `hsl(${h}, 82%, 66%)` : `hsl(${h}, 72%, 38%)`;
 }
+
+// the waveform of the last run, repainted when the system scheme changes
+let _synthRedraw = null;
+document.addEventListener('vizthemechange', () => { if (_synthRedraw) _synthRedraw(); });
 
 // Synthesis runs spfy's traced build via POST /api/synth; safe to run concurrently.
 
@@ -26,26 +30,30 @@ document.getElementById('synth-btn').addEventListener('click', async () => {
     btn.disabled = true;
 
     document.getElementById('synth-timeline').innerHTML =
-        '<p style="color:#787882;padding:20px">Running synthesis...</p>';
+        '<p class="msg">Running synthesis…</p>';
     document.getElementById('synth-details').innerHTML = '';
     document.getElementById('synth-audio').innerHTML = '';
+    const status = document.getElementById('synth-tracer-status');
+    const opts = SynthOpts.request();
 
     try {
         const resp = await fetch('/api/synth', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({text})
+            body: JSON.stringify({text, voice: currentVoice(), k16: opts.k16, s2m: opts.s2m})
         });
         const result = await resp.json();
         if (result.error) {
             document.getElementById('synth-timeline').innerHTML =
-                `<p style="color:#e07070;padding:20px">Error: ${result.error}</p>`;
+                `<p class="msg msg-err">Error:${esc(result.error)}</p>`;
+            status.textContent = 'Runs our own engine, spfy';
         } else {
             renderSynthResult(result, text);
+            status.textContent = `spfy, ${currentVoice()}: ${SynthOpts.describe(result.mode)}`;
         }
     } catch (e) {
         document.getElementById('synth-timeline').innerHTML =
-            `<p style="color:#e07070;padding:20px">Error: ${e.message}</p>`;
+            `<p class="msg msg-err">Error:${esc(e.message)}</p>`;
     }
     btn.textContent = 'Synthesize';
     btn.disabled = false;
@@ -57,7 +65,7 @@ function renderSynthResult(result, text) {
 
     if (units.length === 0) {
         document.getElementById('synth-timeline').innerHTML =
-            '<p style="color:#d4a55a;padding:20px">No units returned for this text.</p>';
+            '<p class="msg msg-warn">No units came back for this text.</p>';
         return;
     }
 
@@ -91,7 +99,7 @@ function renderSynthResult(result, text) {
     if (result.wav_url) {
         // Create waveform canvas
         const wfContainer = document.createElement('div');
-        wfContainer.style.cssText = 'background:var(--bg-light);border:1px solid var(--border);border-radius:4px;margin:0 16px 8px 16px;padding:4px';
+        wfContainer.style.cssText = 'background:var(--canvas);border:1px solid var(--line);border-radius:var(--radius);margin:0 14px 8px;padding:4px';
         const canvas = document.createElement('canvas');
         canvas.id = 'synth-waveform';
         canvas.height = 120;
@@ -140,7 +148,7 @@ function renderSynthResult(result, text) {
         const isSwitch = i > 0 && u.rec_name !== units[i-1].rec_name;
 
         if (isSwitch) {
-            svg += `<line x1="${x}" y1="0" x2="${x}" y2="${BAR_H}" stroke="#c0976f" stroke-width="2.5" opacity="0.8"/>`;
+            svg += `<line x1="${x}" y1="0" x2="${x}" y2="${BAR_H}" style="stroke:var(--accent)" stroke-width="2.5" opacity="0.85"/>`;
         }
 
         svg += `<rect x="${x+1}" y="2" width="${BAR_W-2}" height="${BAR_H-4}" fill="${color}" rx="2" opacity="0.85"/>`;
@@ -155,11 +163,11 @@ function renderSynthResult(result, text) {
         if (i < hps.length && hps[i].total < 90) {
             const ch = (hps[i].total / maxCost) * COST_H;
             const costTop = BAR_H + LABEL_H + GAP;
-            svg += `<rect x="${x+1}" y="${costTop + COST_H - ch}" width="${BAR_W-2}" height="${ch}" fill="#8aacb8" opacity="0.45" rx="1"/>`;
+            svg += `<rect x="${x+1}" y="${costTop + COST_H - ch}" width="${BAR_W-2}" height="${ch}" style="fill:var(--info)" opacity="0.55" rx="1"/>`;
         }
     });
 
-    svg += `<text x="0" y="${BAR_H + LABEL_H + GAP + 8}" fill="#606068" font-size="8">cost</text>`;
+    svg += `<text x="0" y="${BAR_H + LABEL_H + GAP + 8}" style="fill:var(--dim)" font-size="9">cost</text>`;
     svg += '</svg>';
 
     // -- Build full HTML --
@@ -241,7 +249,7 @@ function renderSynthResult(result, text) {
 
             detail += `<tr class="${isSwitch ? 'row-switch' : ''}">
                 <td data-sort-key="${i}">${i+1}</td>
-                <td style="color:${phoneLabelColor(u.phone)}">${u.phone}</td>
+                <td>${phoneChip(u.phone)}</td>
                 <td data-sort-key="${u.half}">${u.half === 0 ? '1st' : '2nd'}</td>
                 <td class="mono" data-sort-key="${u.uid}">${u.uid}</td>
                 <td><span class="rec-dot" style="background:${color}"></span>${u.rec_name || '?'}</td>
@@ -288,11 +296,12 @@ function renderSynthResult(result, text) {
 
     document.getElementById('synth-details').innerHTML = detail;
 
-    // Wire up play buttons for each unit
+    // Wire up play buttons for each unit, from the bank the run used
+    const vp = result.vdb ? `?vdb=${encodeURIComponent(result.vdb)}` : '';
     document.querySelectorAll('.play-cell[data-uid]').forEach(td => {
         const uid = td.dataset.uid;
         if (uid && uid !== '-1' && uid !== 'undefined') {
-            td.appendChild(playBtn(`/api/vdb/unit_audio/${uid}.wav`));
+            td.appendChild(playBtn(`/api/vdb/unit_audio/${uid}.wav${vp}`));
         }
     });
 }
@@ -365,8 +374,13 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
 
         const w = canvas.parentElement.clientWidth - 8;
         const hasWords = wordGroups && wordGroups.length > 0;
-        canvas.width = w;
-        canvas.height = hasWords ? 150 : 120;
+        const ch = hasWords ? 150 : 120;
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(ch * dpr);
+        canvas.style.width = w + 'px';
+        canvas.style.height = ch + 'px';
+        canvas.style.display = 'block';
         const durSec = numSamples / sampleRate;
 
         // Compute per-unit time spans (approximate: equal division since we
@@ -375,15 +389,17 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
 
         // Store state for cursor redraws
         const state = { canvas, samples, numSamples, sampleRate, units, unitDur, durSec, wordGroups: wordGroups || [], cursorTime: -1 };
+        // a loop, not Math.max(...samples): a long 16 kHz render is past the engine's argument limit
+        let maxVal = 1;
+        for (let i = 0; i < samples.length; i++) { const a = Math.abs(samples[i]); if (a > maxVal) maxVal = a; }
 
         function draw() {
             const ctx = canvas.getContext('2d');
-            const w = canvas.width;
-            const h = canvas.height;
+            const h = ch;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             const mid = h / 2;
-            const maxVal = Math.max(1, ...samples.map(s => Math.abs(s)));
 
-            ctx.fillStyle = '#1e1e24';
+            ctx.fillStyle = Theme.get('canvas');
             ctx.fillRect(0, 0, w, h);
 
             // Draw recording-colored regions behind waveform (stop before word zone)
@@ -395,14 +411,14 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
                 const x2 = ((i + 1) / units.length) * w;
                 const isSilence = u.phone === 'pau' || u.phone === 'xx';
                 const color = isSilence
-                    ? 'rgba(100,100,110,0.12)'
+                    ? Theme.alpha('ph-sil', 0.15)
                     : recColor(u.rec_name || '?').replace(')', ',0.25)').replace('hsl', 'hsla');
                 ctx.fillStyle = color;
                 ctx.fillRect(x1, 0, x2 - x1, colorBottom);
 
                 // Recording switch line
                 if (i > 0 && u.rec_name !== units[i-1].rec_name) {
-                    ctx.strokeStyle = 'rgba(192,151,111,0.5)';
+                    ctx.strokeStyle = Theme.alpha('accent', 0.55);
                     ctx.lineWidth = 1;
                     ctx.beginPath();
                     ctx.moveTo(x1, 0);
@@ -412,7 +428,7 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
             });
 
             // Center line
-            ctx.strokeStyle = '#32323a';
+            ctx.strokeStyle = Theme.get('line');
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(0, mid);
@@ -420,7 +436,7 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
             ctx.stroke();
 
             // Waveform
-            ctx.strokeStyle = '#9ab8c4';
+            ctx.strokeStyle = Theme.get('wave');
             ctx.lineWidth = 1;
             ctx.beginPath();
             const step = Math.max(1, Math.floor(samples.length / w));
@@ -439,12 +455,14 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
             ctx.stroke();
 
             // Time labels
-            ctx.fillStyle = '#606068';
+            ctx.fillStyle = Theme.get('dim');
             ctx.font = '9px sans-serif';
             const tickInterval = state.durSec > 5 ? 1 : state.durSec > 2 ? 0.5 : 0.2;
+            // the word strip owns the bottom edge; the ticks go to the top when there is one
+            const tickY = state.wordGroups && state.wordGroups.length > 0 ? 10 : h - 2;
             for (let t = 0; t <= state.durSec + 0.001; t += tickInterval) {
                 const x = (t / state.durSec) * w;
-                ctx.fillText(t.toFixed(1), x + 2, h - 2);
+                ctx.fillText(t.toFixed(1), x + 2, tickY);
             }
 
             // Word boundaries
@@ -452,7 +470,7 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
                 const wordTop = h - 24;
 
                 // Separator line
-                ctx.strokeStyle = '#2a2a32';
+                ctx.strokeStyle = Theme.get('line-soft');
                 ctx.lineWidth = 1;
                 ctx.beginPath();
                 ctx.moveTo(0, wordTop);
@@ -472,11 +490,11 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
                     const x2 = ((unitOffset + group.units.length) / totalUnits) * w;
 
                     // Background
-                    ctx.fillStyle = 'rgba(192,151,111,0.12)';
+                    ctx.fillStyle = Theme.alpha('accent', 0.12);
                     ctx.fillRect(x1, wordTop + 1, x2 - x1, 22);
 
                     // Boundary lines
-                    ctx.strokeStyle = '#c0976f';
+                    ctx.strokeStyle = Theme.get('accent');
                     ctx.lineWidth = 1;
                     ctx.beginPath();
                     ctx.moveTo(x1, wordTop + 2);
@@ -488,14 +506,14 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
                     ctx.stroke();
 
                     // Word text
-                    ctx.font = 'bold 10px "Cascadia Code", monospace';
+                    ctx.font = 'bold 10px Recursive, ui-monospace, monospace';
                     const tw = ctx.measureText(group.word).width;
                     const cx = (x1 + x2) / 2;
                     if (x2 - x1 > tw + 4) {
-                        ctx.fillStyle = '#c0976f';
+                        ctx.fillStyle = Theme.get('accent');
                         ctx.fillText(group.word, cx - tw / 2, wordTop + 15);
                     } else if (x2 - x1 > 10) {
-                        ctx.fillStyle = '#c0976f';
+                        ctx.fillStyle = Theme.get('accent');
                         ctx.font = '7px monospace';
                         ctx.fillText(group.word.substring(0, 4), x1 + 2, wordTop + 13);
                     }
@@ -507,13 +525,13 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
             // Playback cursor
             if (state.cursorTime >= 0 && state.cursorTime <= state.durSec) {
                 const cx = (state.cursorTime / state.durSec) * w;
-                ctx.strokeStyle = '#e8c87a';
+                ctx.strokeStyle = Theme.get('pick');
                 ctx.lineWidth = 2;
                 ctx.beginPath();
                 ctx.moveTo(cx, 0);
                 ctx.lineTo(cx, h);
                 ctx.stroke();
-                ctx.fillStyle = '#e8c87a';
+                ctx.fillStyle = Theme.get('pick');
                 ctx.beginPath();
                 ctx.moveTo(cx - 4, 0);
                 ctx.lineTo(cx + 4, 0);
@@ -524,6 +542,7 @@ async function loadSynthWaveform(wavUrl, canvas, units, audioElement, wordGroups
         }
 
         draw();
+        _synthRedraw = () => { if (canvas.isConnected) draw(); };
 
         // Attach playback cursor
         function updateCursor() {

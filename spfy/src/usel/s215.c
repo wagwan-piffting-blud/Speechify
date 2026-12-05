@@ -1323,7 +1323,38 @@ static double join_total(const join_t *j, uint32_t c, int32_t ru, double pre, do
 static double (*volatile const g_join_total)(const join_t *, uint32_t, int32_t, double, double, int32_t,
                                              int, float, float, float) = join_total;
 
+void spfy_s215_cand_cost(const spfy_s215_t *m, const spfy_s215_slot_t *o, uint32_t c, float *local, float *td)
+{
+    const float t = slot_td(m, o, c, (float)m->w_T);
+    *td = t;
+    *local = (float)m->w_E * o->e[c] + (float)m->w_U * o->uc[c] + t;
+}
+
+/* The trace's split of a slot's own cost, worked out apart from the search's
+ * own sums (not inlined, so the search's arithmetic is compiled as before). */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void trace_parts(const spfy_s215_t *m, const spfy_s215_slot_t *o, uint32_t c, float *land, float *own)
+{
+    *land = (float)m->w_E * o->e[c];
+    *own = (float)m->w_U * o->uc[c] + slot_td(m, o, c, (float)m->w_T);
+}
+
+static void trace_free(spfy_s215_step_t **rec, uint32_t n)
+{
+    if (!rec) return;
+    for (uint32_t k = 0; k < n; ++k) free(rec[k]);
+    free(rec);
+}
+
 int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t n_slots, int32_t *picks)
+{
+    return spfy_s215_decode_ex(m, sl, n_slots, picks, NULL);
+}
+
+int spfy_s215_decode_ex(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t n_slots, int32_t *picks,
+                        spfy_s215_step_t *steps)
 {
     const float wE = (float)m->w_E, bL = (float)m->w_bL, wU = (float)m->w_U, wT = (float)m->w_T;
     const float ja = 0.0f, jb = (float)m->w_jtb, wP = (float)m->w_P;
@@ -1332,6 +1363,12 @@ int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t 
     float *full = (float *)malloc(((size_t)m->n_units + 1u) * sizeof *full);
     int32_t **back = (int32_t **)calloc(n_slots ? n_slots : 1u, sizeof *back);
     if (!full || !back) { free(full); free(back); return SPFY_E_NOMEM; }
+    /* trace only: every candidate's step per slot, kept until its run is walked back */
+    spfy_s215_step_t **rec = NULL;
+    if (steps) {
+        for (uint32_t k = 0; k < n_slots; ++k) memset(&steps[k], 0, sizeof steps[k]);
+        rec = (spfy_s215_step_t **)calloc(n_slots ? n_slots : 1u, sizeof *rec);
+    }
     for (size_t u = 0; u <= m->n_units; ++u) full[u] = INFINITY;
     int rc = SPFY_OK;
     uint32_t i = 0;
@@ -1349,6 +1386,20 @@ int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t 
                     Dn[c] = (m->keep && !m->keep[o->cand[c]]) ? INFINITY
                           : (wE * o->e[c] + wU * o->uc[c] + slot_td(m, o, c, wT));
                 D = Dn;
+                if (rec && (rec[k] = (spfy_s215_step_t *)malloc((size_t)o->n * sizeof **rec)) != NULL) {
+                    for (uint32_t c = 0; c < o->n; ++c) {
+                        spfy_s215_step_t *r = &rec[k][c];
+                        trace_parts(m, o, c, &r->land, &r->own);
+                        r->move = (m->keep && !m->keep[o->cand[c]]) ? SPFY_S215_MV_DROP : SPFY_S215_MV_START;
+                        r->from = -1;
+                        r->cum = Dn[c];
+                        r->prev = 0.0f;
+                        r->stay = INFINITY;
+                        r->jump = r->land;
+                        r->trans = 0.0f;
+                        r->leave = 0.0f;
+                    }
+                }
                 continue;
             }
             const spfy_s215_slot_t *p = &sl[k - 1];
@@ -1363,6 +1414,13 @@ int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t 
                 if (!m->cont[o->cand[c]]) continue;
                 int32_t q = find_unit(p->cand, p->n, o->cand[c] - 1);
                 if (q >= 0) Dl[q] = o->c_leave[c] + bL;
+            }
+            float *lv = NULL;
+            uint8_t *pw = NULL;
+            if (rec) {
+                lv = (float *)malloc((size_t)p->n * sizeof *lv);
+                pw = (uint8_t *)calloc(o->n ? o->n : 1u, 1u);
+                if (lv) memcpy(lv, Dl, (size_t)p->n * sizeof *lv);
             }
             for (uint32_t q = 0; q < p->n; ++q) Dl[q] = D[q] + Dl[q];
             if (!m->v2_flags) {
@@ -1395,7 +1453,7 @@ int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t 
                 double *best = (double *)malloc((size_t)o->n * sizeof *best);
                 if (!rk || !inv_top || !head || !next || !best) {
                     free(rk); free(inv_top); free(head); free(next); free(best);
-                    free(Dl); free(arrive); free(src); free(Dn);
+                    free(Dl); free(arrive); free(src); free(Dn); free(lv); free(pw);
                     rc = SPFY_E_NOMEM;
                     break;
                 }
@@ -1508,22 +1566,56 @@ int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t 
                     }
                     if (bq < 0 || tot < best) { best = tot; bq = q; }
                 }
-                if (bq >= 0 && best < (double)arrive[c]) { arrive[c] = (float)best; src[c] = bq; }
+                if (bq >= 0 && best < (double)arrive[c]) {
+                    arrive[c] = (float)best;
+                    src[c] = bq;
+                    if (pw) pw[c] = 1;
+                }
             }
+            spfy_s215_step_t *rk_out = NULL;
+            if (rec && lv && pw) rk_out = rec[k] = (spfy_s215_step_t *)malloc((size_t)o->n * sizeof **rec);
             for (uint32_t c = 0; c < o->n; ++c) {
                 int32_t u = o->cand[c];
                 if (m->keep && !m->keep[u]) {
                     back[k][c] = p->cand[src[c] >= 0 ? src[c] : 0];
                     Dn[c] = INFINITY;
+                    if (rk_out) {
+                        memset(&rk_out[c], 0, sizeof rk_out[c]);
+                        rk_out[c].move = SPFY_S215_MV_DROP;
+                        rk_out[c].from = back[k][c];
+                        rk_out[c].cum = INFINITY;
+                    }
                     continue;
                 }
                 float stay = (m->cont[u] ? full[u - 1] : INFINITY) + o->c_stay[c];
                 float jump = arrive[c] + wE * o->e[c];
                 back[k][c] = (isfinite(stay) && stay <= jump) ? u - 1 : p->cand[src[c]];
                 Dn[c] = (stay < jump ? stay : jump) + wU * o->uc[c] + slot_td(m, o, c, wT);
+                if (rk_out) {
+                    spfy_s215_step_t *r = &rk_out[c];
+                    trace_parts(m, o, c, &r->land, &r->own);
+                    r->cum = Dn[c];
+                    r->stay = stay;
+                    r->jump = jump;
+                    r->from = back[k][c];
+                    if (isfinite(stay) && stay <= jump) {
+                        r->move = SPFY_S215_MV_STAY;
+                        r->prev = full[u - 1];
+                        r->trans = o->c_stay[c];
+                        r->leave = 0.0f;
+                    } else {
+                        int32_t q = src[c];
+                        r->move = pw[c] ? SPFY_S215_MV_PAIR : SPFY_S215_MV_JUMP;
+                        r->prev = q >= 0 ? D[q] : INFINITY;
+                        r->trans = q >= 0 ? arrive[c] - D[q] : INFINITY;
+                        r->leave = q >= 0 ? lv[q] : 0.0f;
+                    }
+                }
             }
             for (uint32_t q = 0; q < p->n; ++q) full[p->cand[q]] = INFINITY;
             free(Dl);
+            free(lv);
+            free(pw);
             free(arrive);
             free(src);
             free(D);
@@ -1541,6 +1633,14 @@ int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t 
                     u = back[k][c];
                 }
             }
+            if (rec) {
+                for (uint32_t k = i; k <= j; ++k) {
+                    int32_t c = find_unit(sl[k].cand, sl[k].n, picks[k]);
+                    if (rec[k] && c >= 0) steps[k] = rec[k][c];
+                    free(rec[k]);
+                    rec[k] = NULL;
+                }
+            }
         }
         free(D);
         i = j + 1u;
@@ -1548,5 +1648,6 @@ int spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t 
     for (uint32_t k = 0; k < n_slots; ++k) free(back[k]);
     free(back);
     free(full);
+    trace_free(rec, n_slots);
     return rc;
 }

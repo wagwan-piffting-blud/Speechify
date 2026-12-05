@@ -33,6 +33,8 @@ CASES = [
     ("felix", "fr-CA", "Environnement Canada a émis un avertissement de pluie verglaçante.", 0, 8000),
     ("crysmara", "en-US", "Mostly cloudy, with a chance of showers.", 1, 16000),
     ("tomnoaa", "en-US", "This is a radar indicated threat.", 1, 16000),
+    ("tom", "en-US", "Expect a \\![0pR.1mIt] for the storm today.", 0, 8000),
+    ("tomnoaa", "en-US", "The National Weather Service in \\![l1u0iv2Il], has issued a warning.", 1, 16000),
 ]
 
 

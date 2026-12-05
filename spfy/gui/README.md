@@ -142,6 +142,27 @@ an IPA `ph` attribute both hit this. `-f` reads UTF-8 and UTF-16 LE correctly.
 Every spawn also passes `--silent`, so nothing but a real error reaches stderr,
 and whatever does turn up there is shown to the user verbatim.
 
+## 16 kHz and Speechify 2 mode
+
+Two checkboxes beside the voice picker, set per voice and remembered per voice
+(`spfy.opts.<voice>` in localStorage).
+
+* **16 kHz** passes `--16k`: the voice's `<voice>16.vdb` instead of its 8 kHz
+  bank.
+* **Speechify 2 mode** passes `-2`: units chosen by the voice's learned 2.1.5
+  selector, `<voice>.s215`. A voice with a `.s2m-enable` file starts with the
+  box ticked; unticking it then passes `--no-s2m`. For any other voice an
+  unticked box passes nothing, so `\!s2m` typed into the text still works.
+
+`spfy_synth --list-voices --json` reports both files per voice (`vdb16`,
+`s215`; empty when the voice has none, and also when only a Git LFS pointer is
+there) and `s2m_default`. A box the voice cannot honour is disabled, and a line
+under the boxes names the missing file.
+
+Every synth sets `SPFY_S2M_ERROR_FILE`. A model the engine cannot use (wrong
+voice, damaged file) then fails the synth with the engine's own reason, rather
+than speaking with the 3.0.5 selector as if nothing were wrong.
+
 ## The insert palette
 
 Five tabs above the editor: Voice, Pauses, Emphasis, Say as, Phones. Each
@@ -339,7 +360,10 @@ jobs rather than a workflow of its own.
    `<prosody rate="x-slow">` and requires the tagged arm to be at least 1.5
    times longer. "It compiled" and "the window opened" both prove nothing, and
    before the SSML pass existed the tagged arm was longer too, because the
-   engine read the tags out loud.
+   engine read the tags out loud. Then, on the first voice with a 16 kHz bank,
+   the `--16k` arm must come back at 16,000 Hz, and on the first voice with a
+   model, Speechify 2 mode must change the audio. Either is skipped, not
+   failed, when no voice has the file; a CI checkout without LFS has neither.
 4. `/DWithGui` goes to `iscc`, which adds the exe, the Start Menu entry, the
    `App Paths` registration, the optional desktop icon and the finish-page
    Launch Speechify checkbox.

@@ -12,3 +12,5 @@ t*.bin
 !build/**
 needs_implementing/
 data/fe_tables_dir/**
+*.db-shm
+*.db-wal

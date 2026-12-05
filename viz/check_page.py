@@ -1,4 +1,6 @@
 """Headless smoke test of the running visualizer: opens every tab and viewer, counts script errors, saves screenshots.
+Then the synthesis options: a 16 kHz bank on a voice that has one, Speechify 2 mode in both tracers, and both boxes
+disabled with the missing files named on a voice that has neither (tomnoaa and felix, when present).
 Needs playwright (pip install playwright) and a Chromium binary.
   python viz/run_viz.py                      # in another terminal (or SPFY_VIZ_PORT=5057 python viz/app.py)
   python viz/check_page.py [http://localhost:5000] [--shots DIR] [--chromium /usr/bin/chromium]"""
@@ -87,8 +89,62 @@ def main():
         pg.click('[data-tab="live-tracer"]')
         shot("live_tracer")
         print("tracer status:", pg.inner_text("#live-status"))
+
+        def expect(ok, what):
+            print(f"   {'ok  ' if ok else 'FAIL'} {what}")
+            if not ok:
+                errors.append(f"check: {what}")
+
+        if "en-US/tomnoaa" in voices:
+            pg.select_option("#voice-select", "en-US/tomnoaa")
+            pg.click('[data-tab="synth-tracer"]')
+            # only tomnoaa's model enables this box; the voice before it has none
+            pg.wait_for_function("!document.querySelector('#synth-tracer .opt-s2m').disabled", timeout=60000)
+            expect(pg.is_checked("#synth-tracer .opt-s2m"), "tomnoaa: Speechify 2 mode on by default (.s2m-enable)")
+            pg.check("#synth-tracer .opt-k16")
+            expect(pg.is_checked("#live-tracer .opt-k16"), "the live tracer shows the same 16 kHz choice")
+            pg.evaluate("document.getElementById('synth-tracer-status').textContent = ''")
+            pg.click("#synth-btn")
+            pg.wait_for_function("document.getElementById('synth-tracer-status').textContent.includes('kHz')", timeout=120000)
+            st = pg.inner_text("#synth-tracer-status")
+            expect("16 kHz, Speechify 2 mode" in st, f"synthesis tracer ran 16 kHz + Speechify 2 mode: {st!r}")
+            shot("synth_tracer_16k_s2m")
+            pg.click('[data-tab="live-tracer"]')
+            pg.evaluate("document.getElementById('live-status').textContent = ''")
+            pg.click("#live-instant-btn")
+            pg.wait_for_function("/^(Done|spfy|Speechify|Stream)/.test(document.getElementById('live-status').textContent)", timeout=120000)
+            st = pg.inner_text("#live-status")
+            expect(st.startswith("Done") and "16 kHz, Speechify 2 mode" in st, f"live tracer ran 16 kHz + Speechify 2 mode: {st!r}")
+            shot("live_tracer_16k_s2m")
+            pg.uncheck("#live-tracer .opt-s2m")
+            pg.reload()
+            # filled once the selector is wired up; a selection before that is undone by the page's own start-up
+            pg.wait_for_function("document.getElementById('voice-info').textContent.length > 0", timeout=60000)
+            pg.select_option("#voice-select", "en-US/tomnoaa")
+            pg.click('[data-tab="synth-tracer"]')
+            pg.wait_for_function("!document.querySelector('#synth-tracer .opt-s2m').disabled", timeout=60000)
+            expect(pg.is_checked("#synth-tracer .opt-k16") and not pg.is_checked("#synth-tracer .opt-s2m"),
+                   "tomnoaa: the choice (16 kHz on, Speechify 2 mode off) is remembered over a reload")
+            pg.click('[data-tab="vdb-explorer"]')
+            pg.wait_for_selector("#rec-list li", timeout=30000)
+            pg.select_option("#vdb-file", "tomnoaa16.vdb")
+            pg.click("#rec-list li")
+            pg.wait_for_function("document.getElementById('rec-info').textContent.includes('kHz')", timeout=60000)
+            info = pg.inner_text("#rec-info")
+            src = pg.get_attribute("#rec-audio audio", "src") or ""
+            expect("at 16 kHz" in info and "vdb=tomnoaa16.vdb" in src, f"VDB tab reads the 16 kHz bank: {info.splitlines()[-1][:120]!r}")
+            shot("vdb_16k")
+        if "fr-CA/felix" in voices:
+            pg.select_option("#voice-select", "fr-CA/felix")
+            pg.wait_for_function("document.querySelector('#synth-tracer .opt-help').textContent.includes('felix')", timeout=60000)
+            help_text = pg.inner_text("#synth-tracer .opt-help")
+            expect(pg.is_disabled("#synth-tracer .opt-k16") and pg.is_disabled("#synth-tracer .opt-s2m")
+                   and pg.is_disabled("#live-tracer .opt-k16") and pg.is_disabled("#live-tracer .opt-s2m"),
+                   "felix: both boxes disabled in both tracers")
+            expect("felix16.vdb" in help_text and "felix.s215" in help_text, f"felix: help names the missing files: {help_text!r}")
+            shot("felix_options")
         b.close()
-    print(f"{n} views, {len(errors)} script errors; screenshots in {out}")
+    print(f"{n} views, {len(errors)} script errors or failed checks; screenshots in {out}")
     for e in errors[:30]:
         print("  ", e[:300])
     sys.exit(1 if errors else 0)

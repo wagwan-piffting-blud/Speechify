@@ -5,8 +5,10 @@ Layouts follow the readers that are proven by byte-exact round trip or by the en
   reveng/spfy4/tools/voicebuild/vb_ckls.py  ckls / cklx
   reveng/spfy4/tools/voicebuild/vb_hashio.py, spfy/src/usel/hash.c   hash (validator + cost halves)
   spfy/src/voice/ccos.c                     ccos (2N half-phone classes x 4 slots x triangle)
-  spfy/src/voice/vdb_loader.c               vdb indx, SPZ storage
+  spfy/src/voice/vdb_loader.c               vdb indx, SPZ1 / SPZ2 storage
+  en-US/crysmara/build_tools/spz.py         SPZ entry coding (reference decoder)
   en-US/crsmara/build_tools/vcf_variant.py  VCF nibble cipher
+  spfy/src/cli/spfy_synth.c                 voice_extra / s2m_enable_file (16 kHz bank, Speechify 2 model)
 Nothing here is English-only: phone labels, half-phone names and trees are read from the voice.
 """
 import io
@@ -14,7 +16,7 @@ import json
 import os
 import re
 import struct
-import sys
+import threading
 import wave
 from pathlib import Path
 
@@ -23,6 +25,7 @@ import numpy as np
 XOR_KEY = 0xCE
 LANG_RE = re.compile(r"^[a-z]{2}-[A-Z]{2}$")
 MISSING_JOIN_COST = 1000.0
+LFS_HEAD = b"version https://git-lfs.github.com/spec/"
 
 # unit record geometry by version (vb_vin.UNIT_LAYOUT)
 UNIT_LAYOUT = {
@@ -99,34 +102,119 @@ def wav_bytes(pcm, rate):
     return bio.getvalue()
 
 
+def lfs_pointer(path):
+    """True for the ~130-byte Git LFS pointer a checkout without LFS leaves where a large file belongs"""
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(LFS_HEAD)) == LFS_HEAD
+    except OSError:
+        return False
+
+
+def spz_decode(blob, qstep=1):
+    """One SPZ entry -> int16 samples; samples outside the stored spans stay 0.
+    Entry: u32 n_samples, u16 n_spans, n_spans x (u32 start, u32 len), u32 n_bits, bits (MSB first). Per span, blocks
+    of 256: 6-bit header (2-bit fixed predictor order, 4-bit Rice k), then per sample a unary quotient ended by a 0 and
+    k low bits; 32 ones then a 0 is an escape followed by the zigzag value in 21 raw bits. SPZ2 scales each residual by
+    qstep and clamps to int16. Same results as decode_entry() in en-US/crysmara/build_tools/spz.py."""
+    n, ns = struct.unpack_from("<IH", blob, 0)
+    spans = [struct.unpack_from("<II", blob, 6 + 8 * i) for i in range(ns)]
+    o = 6 + 8 * ns + 4
+    m = max(len(blob) - o, 0)
+    b = np.zeros(m + 16, np.uint64)
+    b[:m] = np.frombuffer(blob, np.uint8, count=m, offset=min(o, len(blob)))
+    # 40 bits from every byte on, so any 32-bit field starting at bit p is (win[p >> 3] >> (8 - (p & 7))) & M
+    win = ((b[:-4] << np.uint64(32)) | (b[1:-3] << np.uint64(24)) | (b[2:-2] << np.uint64(16))
+           | (b[3:-1] << np.uint64(8)) | b[4:]).tolist()
+    M = 0xFFFFFFFF
+    y = np.zeros(n, np.int16)
+    p = 0
+    try:
+        for a, ln in spans:
+            if a + ln > n:
+                break
+            out = [0] * ln
+            h0 = h1 = h2 = 0
+            for o0 in range(0, ln, 256):
+                w = (win[p >> 3] >> (8 - (p & 7))) & M
+                order, k = w >> 30, (w >> 26) & 15
+                p += 6
+                for i in range(o0, min(o0 + 256, ln)):
+                    w = (win[p >> 3] >> (8 - (p & 7))) & M
+                    if w == M:
+                        p += 33
+                        z = ((win[p >> 3] >> (8 - (p & 7))) & M) >> 11
+                        p += 21
+                    else:
+                        q = 32 - (w ^ M).bit_length()
+                        p += q + 1
+                        if k:
+                            z = (q << k) | (((win[p >> 3] >> (8 - (p & 7))) & M) >> (32 - k))
+                            p += k
+                        else:
+                            z = q
+                    r = (-((z + 1) >> 1) if z & 1 else z >> 1) * qstep
+                    if order == 0:
+                        v = r
+                    elif order == 1:
+                        v = r + h2
+                    elif order == 2:
+                        v = r + 2 * h2 - h1
+                    else:
+                        v = r + 3 * h2 - 3 * h1 + h0
+                    if qstep > 1:
+                        v = -32768 if v < -32768 else 32767 if v > 32767 else v
+                    out[i] = v
+                    h0, h1, h2 = h1, h2, v
+            # lossless values are carried unclamped and wrap to int16 on output, as the C decoder's cast does
+            y[a:a + ln] = np.asarray(out, np.int64).astype(np.int16)
+    except IndexError:
+        pass
+    return y
+
+
 class Vdb:
-    """One audio file of a voice: u-law (fmt tag 7), PCM16 (1) or our SPZ storage (0x535A)."""
+    """One audio file of a voice: u-law (fmt tag 7), PCM16 (1) or our SPZ storage (0x535A, SPZ1 or SPZ2).
+    The file is mapped, not read: the header chunks are decoded up front, the audio one recording at a time."""
 
     def __init__(self, path):
         self.path = Path(path)
-        self.buf = _xor(path)
-        if self.buf[:4] != b"RIFF":
+        self.raw = np.memmap(self.path, np.uint8, mode="r")
+        if self._x(0, 4) != b"RIFF":
             raise ValueError(f"{path}: not a RIFF file after decoding")
-        ch = {t: (o, s) for t, o, s in _chunks(self.buf, 12, len(self.buf))}
-        self.fmt_tag, _, self.rate = struct.unpack_from("<HHI", self.buf, ch["fmt "][0])
+        ch, p = {}, 12
+        while p + 8 <= len(self.raw):
+            h = self._x(p, 8)
+            size = struct.unpack_from("<I", h, 4)[0]
+            ch[h[:4].decode("latin-1")] = (p + 8, size)
+            p += 8 + size + (size & 1)
+        self.fmt_tag, _, self.rate = struct.unpack_from("<HHI", self._x(ch["fmt "][0], 8))
         self.data_off, self.data_size = ch["data"]
-        p = ch["indx"][0]
-        n = struct.unpack_from("<I", self.buf, p)[0]
-        p += 4
+        ix = self._x(*ch["indx"])
+        n = struct.unpack_from("<I", ix, 0)[0]
+        p = 4
         ents = []
         for _ in range(n + 1):
-            if p + 6 > ch["indx"][0] + ch["indx"][1]:
+            if p + 6 > len(ix):
                 break
-            off = struct.unpack_from("<I", self.buf, p)[0]
-            name, p = _lstr(self.buf, p + 4)
+            off = struct.unpack_from("<I", ix, p)[0]
+            name, p = _lstr(ix, p + 4)
             ents.append((off, name))
         self.bps = 1 if self.fmt_tag == 7 else 2
         self.spz = self.fmt_tag == 0x535A
+        self.spz_version, self.spz_qstep = None, 1
         total = self.data_size
         if self.spz:
-            d0 = self.data_off
-            self.spz_n, total = struct.unpack_from("<II", self.buf, d0 + 4)
-            self.spz_tab = d0 + 12
+            hd = self._x(self.data_off, 16)
+            if hd[:4] not in (b"SPZ1", b"SPZ2"):
+                raise ValueError(f"{path}: SPZ data starts with {hd[:4]!r}")
+            self.spz_version = hd[:4].decode("latin-1")
+            self.spz_n, total = struct.unpack_from("<II", hd, 4)
+            if self.spz_version == "SPZ2":
+                self.spz_qstep = struct.unpack_from("<I", hd, 12)[0]
+                if not 1 <= self.spz_qstep <= 64:
+                    raise ValueError(f"{path}: SPZ2 qstep {self.spz_qstep}")
+            self.spz_tab = self.data_off + (16 if self.spz_version == "SPZ2" else 12)
             self.spz_blobs = self.spz_tab + 8 * self.spz_n
         self.entries = []
         for i, (off, name) in enumerate(ents):
@@ -138,9 +226,14 @@ class Vdb:
         self.by_pos = {e["pos"]: e for e in self.entries}
         self._cache = {}
 
+    def _x(self, off, n):
+        return (self.raw[off:off + n] ^ np.uint8(XOR_KEY)).tobytes()
+
     @property
     def kind(self):
-        return {7: "u-law", 1: "PCM16", 0x535A: "SPZ (lossless, cut)"}.get(self.fmt_tag, f"fmt {self.fmt_tag:#x}")
+        if self.spz:
+            return "SPZ1 (lossless, cut)" if self.spz_qstep == 1 else f"{self.spz_version} (qstep {self.spz_qstep}, cut)"
+        return {7: "u-law", 1: "PCM16"}.get(self.fmt_tag, f"fmt {self.fmt_tag:#x}")
 
     def pcm(self, name):
         """int16 samples of one recording (empty array if it has no audio)"""
@@ -150,16 +243,16 @@ class Vdb:
         if e["size"] <= 0:
             return np.zeros(0, np.int16)
         if self.spz:
-            if name not in self._cache:
-                sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "en-US" / "crysmara" / "build_tools"))
-                from spz import decode_entry
-                o, ln = struct.unpack_from("<II", self.buf, self.spz_tab + 8 * e["pos"])
+            x = self._cache.get(name)
+            if x is None:
+                o, ln = struct.unpack_from("<II", self._x(self.spz_tab + 8 * e["pos"], 8))
+                blob = self._x(self.spz_blobs + o, ln)
+                x = spz_decode(blob, self.spz_qstep) if len(blob) >= 10 else np.zeros(e["size"] // 2, np.int16)
                 if len(self._cache) > 64:
                     self._cache.clear()
-                self._cache[name] = np.asarray(decode_entry(self.buf[self.spz_blobs + o:self.spz_blobs + o + ln]), np.int16)
-            return self._cache[name]
-        a = self.data_off + e["offset"]
-        raw = self.buf[a:a + e["size"]]
+                self._cache[name] = x
+            return x
+        raw = self._x(self.data_off + e["offset"], e["size"])
         return ULAW[np.frombuffer(raw, np.uint8)] if self.fmt_tag == 7 else np.frombuffer(raw[:len(raw) & ~1], "<i2")
 
 
@@ -183,7 +276,7 @@ class Voice:
         for p in sorted(self.dir.glob("*.vdb")):
             try:
                 self.vdbs[p.name] = Vdb(p)
-            except (ValueError, KeyError, struct.error) as e:
+            except (ValueError, KeyError, OSError, struct.error) as e:
                 print(f"  skipping {p.name}: {e}")
         d8 = [k for k, v in self.vdbs.items() if v.rate == 8000]
         self.default_vdb = (f"{name}8.vdb" if f"{name}8.vdb" in self.vdbs else d8[0] if d8 else next(iter(self.vdbs), None))
@@ -977,14 +1070,32 @@ class Voice:
                 d = {"file": p.name, "size": p.stat().st_size}
                 if p.name in self.vdbs:
                     v = self.vdbs[p.name]
-                    d.update({"what": f"audio, {v.rate} Hz {v.kind}, {len(v.entries)} recordings", "default": p.name == self.default_vdb})
+                    d.update({"what": f"audio, {v.rate} Hz {v.kind}, {len(v.entries)} recordings"
+                                      + (" (the 16 kHz option)" if p.name == f"{self.name}16.vdb" else ""),
+                              "default": p.name == self.default_vdb})
+                elif lfs_pointer(p):
+                    d["what"] = "Git LFS pointer, not the file itself: counts as absent"
                 else:
-                    ext = p.suffix.lower()
+                    # .s2m-enable is a bare dot-file, which has no suffix of its own
+                    ext = p.suffix.lower() or p.name.lower()
                     d["what"] = {".vin": "unit index", ".vcf": "voice config (selector weights, cost matrices)", ".pmindex": "pitch marks, per-unit index (spfy)",
-                                 ".pmdata": "pitch marks, periods (spfy)", ".s2m": "2.x unit pins (spfy)", ".s2r": "2.x rules (spfy)", ".apat": "accent patterns (spfy)",
-                                 ".xml": "engine config", ".json": "voice manifest", ".ftab": "final-word table (spfy)", ".utab": "unit table overrides (spfy)"}.get(ext, "")
+                                 ".pmdata": "pitch marks, periods (spfy)", ".s2m": "2.x unit pins (spfy)", ".s2r": "Speechify 2 mode phrase rules (spfy)",
+                                 ".s215": "Speechify 2 mode: the voice's learned 2.1.5 selector model (spfy)",
+                                 ".s2m-enable": "Speechify 2 mode on by default for this voice (spfy; contents ignored)",
+                                 ".apat": "accent patterns (spfy)", ".xml": "engine config", ".json": "voice manifest", ".ftab": "final-word table (spfy)",
+                                 ".utab": "unit table overrides (spfy)"}.get(ext, "")
                 out.append(d)
         return out
+
+    def synth_options(self):
+        """What spfy_synth --list-voices --json reports beside the 8 kHz voice: the 16 kHz bank (--16k), the Speechify 2
+        model (-2), and whether the voice turns that mode on by itself (.s2m-enable). File names, "" when absent; a Git
+        LFS pointer counts as absent."""
+        def have(fn):
+            p = self.dir / fn
+            return fn if p.is_file() and not lfs_pointer(p) else ""
+        return {"vdb16": have(f"{self.name}16.vdb"), "s215": have(f"{self.name}.s215"), "s2r": have(f"{self.name}.s2r"),
+                "s2m_default": (self.dir / ".s2m-enable").exists()}
 
     def overview(self):
         man = None
@@ -997,7 +1108,7 @@ class Voice:
         return {"lang": self.lang, "name": self.name, "n_units": self.n, "unit_version": self.unit_ver, "n_labels": len(self.labels), "labels": self.labels,
                 "n_recordings": len(self.filenames), "n_holes": int(self.hole_before.sum()), "default_vdb": self.default_vdb,
                 "vdbs": [{"file": k, "rate": v.rate, "kind": v.kind, "n": len(v.entries)} for k, v in self.vdbs.items()],
-                "files": self.files(), "manifest": man, "info": self.list_info(), "version": self.vers()}
+                "synth": self.synth_options(), "files": self.files(), "manifest": man, "info": self.list_info(), "version": self.vers()}
 
 
 def discover(root):
@@ -1014,6 +1125,7 @@ def discover(root):
 
 
 _voices = {}
+_voices_lock = threading.Lock()
 
 
 def get(root, voice_id):
@@ -1027,5 +1139,8 @@ def get(root, voice_id):
         lang, name = voice_id.split("/", 1)
         if not LANG_RE.match(lang) or not re.fullmatch(r"[A-Za-z0-9_]+", name) or not (Path(root) / lang / name / f"{name}.vin").exists():
             return None
-        _voices[voice_id] = Voice(root, lang, name)
+        # the page asks for a new voice from several requests at once; load it once
+        with _voices_lock:
+            if voice_id not in _voices:
+                _voices[voice_id] = Voice(root, lang, name)
     return _voices[voice_id]

@@ -108,7 +108,12 @@ fn voices() -> Result<serde_json::Value, String> {
 /// Windows argv arrives in the ANSI code page, so anything non-ASCII - an
 /// accent, an SSML `<phoneme ph="h\u{259}\u{2c8}lo\u{28a}">` - loses every
 /// byte above 0x7F before main() sees it, silently and with no error.
-fn synth_wav(voice: &str, text: &str) -> Result<Vec<u8>, String> {
+///
+/// `k16` plays the voice's 16 kHz bank (`--16k`). `s2m` is Speechify 2 mode:
+/// `Some(true)` asks for it (`-2`), `Some(false)` forces it off (`--no-s2m`,
+/// for a voice whose `.s2m-enable` would turn it on), `None` leaves it to the
+/// voice and to `\!s2m` in the text.
+fn synth_wav(voice: &str, text: &str, k16: bool, s2m: Option<bool>) -> Result<Vec<u8>, String> {
     if voice.trim().is_empty() {
         return Err("No voice selected.".into());
     }
@@ -123,6 +128,7 @@ fn synth_wav(voice: &str, text: &str) -> Result<Vec<u8>, String> {
         .unwrap_or(0);
     let txt = dir.join(format!("spfy_gui_{stamp}.txt"));
     let wav = dir.join(format!("spfy_gui_{stamp}.wav"));
+    let why = dir.join(format!("spfy_gui_{stamp}.s2m.txt"));
 
     std::fs::write(&txt, text.as_bytes())
         .map_err(|e| format!("Could not write the input file {}: {e}", txt.display()))?;
@@ -131,16 +137,39 @@ fn synth_wav(voice: &str, text: &str) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new(&exe);
     // --silent so nothing but a real error reaches stderr; anything we find
     // there is worth showing the user verbatim.
-    cmd.arg("--silent")
-        .arg("-f")
-        .arg(&txt)
-        .arg(voice)
-        .arg(&wav);
+    cmd.arg("--silent");
+    if k16 {
+        cmd.arg("--16k");
+    }
+    match s2m {
+        Some(true) => {
+            cmd.arg("-2");
+        }
+        Some(false) => {
+            cmd.arg("--no-s2m");
+        }
+        None => {}
+    }
+    // Without this the engine answers a model it cannot use by speaking with
+    // the 3.0.5 selector instead, and the user would never know. With it, it
+    // writes the reason here, speaks nothing and exits 3.
+    cmd.env("SPFY_S2M_ERROR_FILE", &why);
+    cmd.arg("-f").arg(&txt).arg(voice).arg(&wav);
     no_window(&mut cmd);
     let out = cmd.output().map_err(spawn_failed);
 
     let _ = std::fs::remove_file(&txt);
     let out = out?;
+
+    if out.status.code() == Some(3) {
+        let reason = std::fs::read_to_string(&why).unwrap_or_default();
+        let _ = std::fs::remove_file(&why);
+        let _ = std::fs::remove_file(&wav);
+        if !reason.trim().is_empty() {
+            return Err(format!("Speechify 2 mode: {}.", reason.trim()));
+        }
+    }
+    let _ = std::fs::remove_file(&why);
 
     if !out.status.success() {
         let _ = std::fs::remove_file(&wav);
@@ -223,8 +252,8 @@ async fn install_voice(id: String) -> Result<(), String> {
 /// Synthesise and hand the WAV back as a BINARY ipc response, so a 30-second
 /// utterance is a memcpy rather than a 240k-element JSON array on the wire.
 #[tauri::command]
-fn synth(voice: String, text: String) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(synth_wav(&voice, &text)?))
+fn synth(voice: String, text: String, k16: Option<bool>, s2m: Option<bool>) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(synth_wav(&voice, &text, k16.unwrap_or(false), s2m)?))
 }
 
 /// Write already-synthesised WAV bytes to a path the user picked.
@@ -270,7 +299,7 @@ fn self_check() -> i32 {
     // "SSML did something" -- and before the SSML pass existed, the tagged
     // arm was LONGER because the engine read the tags out loud.
     let base = "The national weather service has issued a warning.";
-    let plain = match synth_wav(&voice, base) {
+    let plain = match synth_wav(&voice, base, false, None) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("FAIL synth: {e}");
@@ -284,7 +313,7 @@ fn self_check() -> i32 {
     println!("PASS synth   {:>8} bytes  voice={voice}", plain.len());
 
     let tagged = match synth_wav(&voice, &format!(
-        "<speak><prosody rate=\"x-slow\">{base}</prosody></speak>"))
+        "<speak><prosody rate=\"x-slow\">{base}</prosody></speak>"), false, None)
     {
         Ok(b) => b,
         Err(e) => {
@@ -300,6 +329,54 @@ fn self_check() -> i32 {
         return 1;
     }
     println!("PASS ssml    {:>8} bytes  x{ratio:.2} vs plain", tagged.len());
+
+    // The two per-voice options, each on the first voice that offers it; a
+    // voice list without either skips the check rather than failing it.
+    let offers = |key: &str| {
+        list.iter()
+            .find(|v| v[key].as_str().is_some_and(|s| !s.is_empty()))
+            .and_then(|v| v["name"].as_str())
+            .map(str::to_string)
+    };
+    let rate = |wav: &[u8]| {
+        if wav.len() >= 28 && &wav[0..4] == b"RIFF" {
+            u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]])
+        } else {
+            0
+        }
+    };
+    match offers("vdb16") {
+        Some(v) => match synth_wav(&v, base, true, None) {
+            Ok(b) if rate(&b) == 16000 => println!("PASS 16k     {:>8} bytes  voice={v}", b.len()),
+            Ok(b) => {
+                eprintln!("FAIL 16k     voice={v} came back at {} Hz", rate(&b));
+                return 1;
+            }
+            Err(e) => {
+                eprintln!("FAIL 16k     voice={v}: {e}");
+                return 1;
+            }
+        },
+        None => println!("SKIP 16k     no voice has a 16 kHz bank"),
+    }
+    match offers("s215") {
+        Some(v) => {
+            let off = synth_wav(&v, base, false, Some(false));
+            let on = synth_wav(&v, base, false, Some(true));
+            match (off, on) {
+                (Ok(a), Ok(b)) if a != b => println!("PASS s2m     {:>8} bytes  voice={v}", b.len()),
+                (Ok(_), Ok(_)) => {
+                    eprintln!("FAIL s2m     voice={v}: the same audio with and without Speechify 2 mode");
+                    return 1;
+                }
+                (Err(e), _) | (_, Err(e)) => {
+                    eprintln!("FAIL s2m     voice={v}: {e}");
+                    return 1;
+                }
+            }
+        }
+        None => println!("SKIP s2m     no voice has a Speechify 2 model"),
+    }
     println!("all passed");
     0
 }

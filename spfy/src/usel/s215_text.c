@@ -48,10 +48,22 @@ static int has(const char *s, size_t n, const char *needle)
     return 0;
 }
 
-/* The part of a "<...>" token between its first '[' and its last ']'. */
+/* The part of a "<...>" token between its first '[' and its last ']'. A word
+ * the front end escapes has a bracketed name of its own (`<![1lu.0i.2vIl]
+ * (?d,15) noun,2 [.1,H* l(p100) ...] >`, an SPR word); the body starts after
+ * it. Reading from the name's '[' lost the word's first syllable marker, for
+ * SPR words and for the words the front end escapes in plain text ("hmm",
+ * "and/or"); SPFY_SPR_LEGACY=1 reads that way again. */
 static void word_body(const char *tok, size_t n, const char **body, size_t *len)
 {
-    const char *a = (const char *)memchr(tok, '[', n);
+    static int skip_name = -1;
+    if (skip_name < 0) skip_name = getenv("SPFY_SPR_LEGACY") == NULL;
+    const char *from = tok;
+    if (skip_name && n > 3 && tok[1] == '!' && tok[2] == '[') {
+        const char *e = (const char *)memchr(tok + 3, ']', n - 3u);
+        if (e) from = e + 1;
+    }
+    const char *a = (const char *)memchr(from, '[', n - (size_t)(from - tok));
     *body = tok;
     *len = 0;
     if (!a) return;

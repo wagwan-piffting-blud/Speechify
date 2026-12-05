@@ -1,0 +1,3 @@
+[submodule "reveng/voice_cloning/tombwe/AP-BWE"]
+	path = reveng/voice_cloning/tombwe/AP-BWE
+	url = https://github.com/yxlu-0102/AP-BWE.git

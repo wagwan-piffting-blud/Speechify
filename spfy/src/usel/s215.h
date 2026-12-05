@@ -131,6 +131,36 @@ int  spfy_s215_prepare(const spfy_s215_t *m, const spfy_s215_text_t *t,
                        const int32_t *slots, uint32_t n_slots, spfy_s215_slot_t *out);
 /* picks[k] = the unit for slots[k], -1 where the slot has no candidates. */
 int  spfy_s215_decode(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t n_slots, int32_t *picks);
+
+/* What the search did at each slot of its path, for the trace stream
+ * (spfy_s215_decode_ex). Recording it changes no pick and no cost.
+ * cum = min(stay, jump) + own, or land + own at a start. */
+enum {
+    SPFY_S215_MV_NONE = 0,  /* no candidates: the slot is left to the stock search */
+    SPFY_S215_MV_START,     /* first slot of a run */
+    SPFY_S215_MV_STAY,      /* continues the unit before in its recording */
+    SPFY_S215_MV_JUMP,      /* arrives from another state (pitch step, join net, unlisted pairs) */
+    SPFY_S215_MV_PAIR,      /* as JUMP, priced by a pair the voice's join table lists */
+    SPFY_S215_MV_DROP       /* a unit the model does not keep */
+};
+typedef struct {
+    int     move;
+    int32_t from;   /* unit of the state before, -1 at a start */
+    float   cum;    /* the path's accumulated cost here */
+    float   prev;   /* the state before's accumulated cost */
+    float   stay;   /* prev of the unit before + its stay cost; inf: cannot stay */
+    float   jump;   /* best arrival from another state + land; inf: none */
+    float   trans;  /* stay: the stay cost; jump/pair: arrival beyond prev, leave included */
+    float   leave;  /* the leave penalty inside trans (jump / pair), else 0 */
+    float   land;   /* wE * landing cost (paid on a start or jump) */
+    float   own;    /* wU * unit cost + target distance */
+} spfy_s215_step_t;
+/* steps[k] (n_slots of them) is filled for the decoded path; NULL = as spfy_s215_decode. */
+int  spfy_s215_decode_ex(const spfy_s215_t *m, const spfy_s215_slot_t *sl, uint32_t n_slots, int32_t *picks,
+                         spfy_s215_step_t *steps);
+/* A candidate's cost as the first slot of a run prices it (wE * e + wU * uc + target distance), and that
+ * target distance: the order the trace stream ranks candidates in. */
+void spfy_s215_cand_cost(const spfy_s215_t *m, const spfy_s215_slot_t *o, uint32_t c, float *local, float *td);
 void spfy_s215_slots_free(spfy_s215_slot_t *sl, uint32_t n_slots);
 
 #endif

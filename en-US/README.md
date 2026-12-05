@@ -37,8 +37,8 @@ From 2026-11-22, `installer/updates/pack_voices.py` puts a voice's 16 kHz bank a
     - `tom8.pmindex` / `tom8.pmdata`: pitch marks for Speechify 4 mode.
     - `tom16.vdb`: a 16 kHz bank made by a dedicated, trained audio sampling model to upsample Tom's voice above 4 kHz. Also partly uses ScanSoft/RealSpeak's higher 22 kHz sample rate to improve the quality of the 16 kHz bank.
     - Speechify 2 mode tables (`tom.s2m`, `tom.s2r`, `tom.apat`), described [below](#speechify-2-mode).
-- **Jill**, US English female, Speechify 3.0.
-- **Javier** and **Paulina**, Mexican Spanish. **Felix**, Canadian French.
+- **Jill**, US English female, Speechify 3.0. Her folder also holds `jill16.vdb` (2026-12-05), made from `jill8.vdb` the way `tom16.vdb` was, but with the model taught by Nuance Vocalizer Expressive Ava instead of Tom, which gives a female voice's S sounds their top above 4 kHz ([reveng/voice_cloning/tombwe](../reveng/voice_cloning/tombwe/README.md)).
+- **Javier** and **Paulina**, Mexican Spanish. **Felix**, Canadian French. Javier has `javier16.vdb` (2026-12-04, Tom-taught model).
 
 Tom and Jill are the reference voices for engine work. Only the five SpeechWorks voices count as evidence about how SpeechWorks' engine or voices behave. The voices this project built are for listening, not for that.
 
@@ -74,7 +74,7 @@ A Speechify 3.0 voice package, Mara's or any other, would drop straight into a `
 | `<voice>8.vdb` | Recordings, 8 kHz u-law | both engines |
 | `<voice>.vcf` | Voice configuration: name, gender, cost weights | both engines |
 | `<voice>8.xml`, `O<voice>8.xml` | SpeechWorks' per-voice server config. The `O` copy is the original, with volume 30 for analog telephony cards. | reference only: the server here reads `config/SWIttsConfig.xml` |
-| `<voice>16.vdb` | 16 kHz recordings in SPZ, this project's lossless coder (Tom and CrysMara) | spfy only (`--16k`) |
+| `<voice>16.vdb` | 16 kHz recordings in SPZ, this project's lossless coder (Tom, Tom - NOAA, Jill, CrysMara, MikeCraig; es-MX Javier) | spfy only (`--16k`) |
 | `<voice>8.pmindex`, `<voice>8.pmdata` | Pitch marks (Tom) | spfy, Speechify 4 mode (`--s4`) |
 | `<voice>.s2m`, `.s2x`, `.s2r`, `.apat` | Speechify 2 mode tables ([below](#speechify-2-mode)) | spfy only |
 | `.s2m-enable` | Empty file that turns Speechify 2 mode on by default for this voice | spfy only |
@@ -111,7 +111,7 @@ spfy searches these places in order and takes the first hit:
 spfy_synth --list-voices
 spfy_synth jill "Severe thunderstorms are possible this afternoon." out.wav
 spfy_synth crysmara -f bulletin.txt out.wav          # text from a UTF-8 or UTF-16 file
-spfy_synth crysmara "Text." out16.wav --16k          # 16 kHz bank: tom and crysmara only
+spfy_synth crysmara "Text." out16.wav --16k          # 16 kHz bank: voices with a <voice>16.vdb
 spfy_synth tom "Text." out.wav --s2m                 # Speechify 2 mode on for this run
 spfy_synth tom "Text." out.wav --no-s2m              # off, even when .s2m-enable is present
 spfy_synth tom "Text." out.wav --s4                  # Speechify 4 mode: needs pitch marks, Tom only

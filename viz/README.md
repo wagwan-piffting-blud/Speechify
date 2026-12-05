@@ -33,8 +33,8 @@ Each tab has its own URL hash (`#vin-explorer`, `#trees`, `#vdb-explorer`, `#vcf
 | **VDB Explorer** | Recordings: waveform with unit boundaries, cuts, word and syllable spans, pitch marks, playback |
 | **VCF** | The voice config: selector weights, the position cost matrices as shaded tables, the decoded XML |
 | **Voice** | What each file in the voice folder is, the sounds of the voice, how tracing runs on this machine |
-| **Synthesis Tracer** | Type a sentence, get the units the engine chose, per word, with candidates and flags |
-| **Live Tracer** | The same run streamed and animated: source recording, cut slice, growing output waveform |
+| **Synthesis Tracer** | Type a sentence, get the units the engine chose, per word, with candidates and flags; 16 kHz and Speechify 2 mode boxes |
+| **Live Tracer** | The same run streamed and animated: source recording, cut slice, growing output waveform; the same two boxes |
 
 ### VIN Explorer, chunk by chunk
 
@@ -107,7 +107,40 @@ spfy\build_hosted.bat        :: Windows; also copies the binary into bin\
 ```
 
 The binary embeds the front end, its tables and everything else it needs; it takes the voice's `.vin`, `.vdb`
-and `.vcf` as arguments. Any language the engine supports can be traced.
+and `.vcf` as arguments. Any language the engine supports can be traced. On its first run it unpacks those tables
+into `fe_assets_<hash>/` beside itself (or under `$TMPDIR` when it cannot write there); the hash names the embedded
+contents, so a rebuild with unchanged tables reuses the same folder.
+
+To give a deployed visualizer a new engine without touching anyone's build, build the trace target in its own
+directory and copy it into `bin/`:
+
+```bash
+BUILD_DIR=/home/wags/ctmp/spfy_build_viztrace spfy/build_linux.sh configure
+cmake --build /home/wags/ctmp/spfy_build_viztrace --target spfy_synth_trace
+```
+
+The Linux build is 32-bit (i386, because of the hosted front end), so the machine running it needs the i386 C
+library (`libc6:i386`).
+
+### 16 kHz and Speechify 2 mode
+
+Both tracer tabs have the two options the desktop GUI has (`spfy/gui/web/index.js`), with the same rules:
+
+| Box | Needs, in the voice folder | Passed to spfy |
+|---|---|---|
+| **16 kHz** | `<voice>16.vdb` | `--16k` and that file instead of `<voice>8.vdb`; the output is 16 kHz, unit selection is unchanged |
+| **Speechify 2 mode** | `<voice>.s215` (the learned 2.1.5 selector; `<voice>.s2r` phrase rules are optional) | `-2` when ticked; `--no-s2m` when unticked on a voice whose `.s2m-enable` turns the mode on by itself |
+
+- A box whose file is missing is disabled, and the line beside it names the file. A Git LFS pointer counts as missing,
+  as in `spfy_synth --list-voices --json`.
+- The choice is remembered per voice (browser `localStorage`) and is the same in both tabs. A voice with
+  `.s2m-enable` starts with Speechify 2 mode ticked.
+- Every run sets `SPFY_S2M_ERROR_FILE`, so a model spfy cannot use (wrong voice, unreadable, or a leading `\!s2m` on a
+  voice without one) is reported as "Speechify 2 mode: ..." and nothing is spoken, instead of the 3.0.5 selector
+  speaking quietly in its place.
+- The text reaches spfy through a file (`-f`), as in the GUI. The WAV is byte-identical to the same command line
+  render (`spfy_synth_trace [--16k] [-2|--no-s2m] <vin> <vdb> <vcf> "<text>" out.wav`).
+- With 16 kHz on, the source waveforms and the per-unit play buttons of that run read the 16 kHz bank too.
 
 `--trace-stream` makes it print one NDJSON line per event on stdout:
 
@@ -134,7 +167,7 @@ All routes take `?voice=<lang>/<name>` (a bare name also works). Everything is r
 
 | Route | Returns |
 |---|---|
-| `/api/voices`, `/api/voice/overview` | voices found; counts, sounds, files of one voice |
+| `/api/voices`, `/api/voice/overview` | voices found; counts, sounds, files of one voice, and `synth`: `{vdb16, s215, s2r, s2m_default}` (file names, `""` when absent) |
 | `/api/resolve?q=` | every reading of a key (see the table above) |
 | `/api/recording/<key>` | one recording: ids, units, cuts, spans (`?marks=1` adds pitch marks) |
 | `/api/vin/chunks`, `/list_info`, `/vers`, `/cnts`, `/mean`, `/hist` | chunk list and the small chunks |
@@ -148,7 +181,37 @@ All routes take `?voice=<lang>/<name>` (a bare name also works). Everything is r
 | `/api/vdb/recordings` | recording list (`q` takes any key; `sort` = name, duration, index, id, holes, units) |
 | `/api/vdb/waveform/<rec>`, `/audio/<rec>.wav`, `/unit_audio/<uid>.wav`, `/span_audio/<a>-<z>.wav` | drawing data and audio (`?vdb=` picks the file, e.g. `tom16.vdb`) |
 | `/api/vcf` | decoded voice config |
-| `/api/synth`, `/api/synth/stream`, `/api/synth/stream/status` | tracing |
+| `/api/synth`, `/api/synth/stream`, `/api/synth/stream/status` | tracing. `POST /api/synth` takes `{text, voice, k16, s2m}`, the stream the same as query parameters; `s2m` true / false / absent (= the voice's default). A run the voice cannot do is refused before spfy starts (`400`, or one `error` event on the stream) |
+
+## MCP server (Claude Code and Gemini)
+
+`spfy_mcp.py` serves the tracer and the voice files over MCP (stdio), so an agent asks for a trace instead of
+running the binaries and writing a one-off parser. It needs no running visualizer: it calls the same routes and the
+same engine runner in-process (`pip install mcp` in the venv; MCP SDK 2.x).
+
+```bash
+claude mcp add spfy-trace --scope local -- /home/wags/.venvs/speechify/bin/python /home/wags/Documents/Speechify/viz/spfy_mcp.py
+```
+
+Gemini: an `spfy-trace` entry in `~/.gemini/config/mcp_config.json` with the same command and argument.
+
+| Tool | What it answers |
+|---|---|
+| `trace` | runs spfy on a text (`voice`, `k16`, `s2m`, `env` such as `SPFY_S215_MODEL=<file>`, `binary` for another build) and returns a trace id, the WAV and its SHA-256, and one row per half-phone: unit, recording, target cost, rank among the candidates, continue / switch, whole word or syllable |
+| `trace_slot` | one half-phone in full: targets, the top N candidates with every 3.0.5 cost component (`pos`, `flag`, `ctx`, `dur`, `f0`, summing to the target cost), the join costs when recorded, and the Speechify 2 selector's own terms in s2m mode |
+| `trace_rows`, `trace_list` | reopen / page a stored trace; the recent ones |
+| `trace_diff` | two runs (two ids, or one text under two option sets): same audio or not, which half-phones differ, and where each side's unit ranked in the other run |
+| `voices`, `voice_info`, `unit`, `recording`, `resolve`, `recordings`, `vcf` | what the VIN, VDB, VCF and Voice files tabs show |
+| `vin` | any VIN table by name (`table="help"` lists them and their parameters) |
+
+Where the numbers come from: the trace stream (`--trace-stream`), plus `SPFY_HP_COMP_DUMP` for the cost
+components and `SPFY_JOIN_DUMP` (with `joins=true`) for the joins; all are the engine's own switches, set by the
+server per run. In Speechify 2 mode the rows and `trace_slot` use the selector's own events (`s2m_info`,
+`s2m_slot`, `s2m_path`, `s2m_props`; fields in `SPFY_README.md`, "The trace stream"): its rank and local cost per
+candidate (landing cost, unit cost, target distance, stay / leave), the decoder's move at each step (start, stay,
+jump, pair) with the transition paid and the running path cost, and the learned targets against the pick. The
+3.0.5 cost and rank are left out there: that pass only plays the selector's picks. Traces are stored as JSON beside their WAVs in `~/.cache/spfy-trace/` (`SPFY_TRACE_CACHE`), so a
+trace id from one agent opens in another's server. Lists are cut to a page and say how many were left out.
 
 ## Layout
 
@@ -156,12 +219,14 @@ All routes take `?voice=<lang>/<name>` (a bare name also works). Everything is r
 viz/
 ├── app.py               Flask app: every route, engine lookup, trace reshaping
 ├── run_viz.py           entry point
+├── spfy_mcp.py          the MCP server (tracer and voice files as tools)
+├── check_mcp.py         drives spfy_mcp.py over stdio and checks every tool
 ├── requirements.txt     flask, numpy
 ├── parsers/
-│   └── voice.py         the one reader: VIN chunks, unit records by version, VDB (u-law, PCM16, SPZ), VCF, pitch marks
+│   └── voice.py         the one reader: VIN chunks, unit records by version, VDB (u-law, PCM16, SPZ1/SPZ2), VCF, pitch marks
 ├── check_voices.py      loads every voice and prints what it finds
-├── check_api.py         calls every read-only route for several voices
-├── check_page.py        headless browser pass over every tab (needs playwright + Chromium)
+├── check_api.py         calls every read-only route for several voices, 16 kHz banks included
+├── check_page.py        headless browser pass over every tab and the synthesis options (needs playwright + Chromium)
 ├── frida_hooks/         Frida scripts for the VENDOR engine. Not used by the visualizer; kept here because
 │                        reveng/ and spfy/test/oracle/ load them by this path
 └── static/
@@ -186,9 +251,13 @@ No build step: edit a file under `static/` and reload. `static/` is served with 
 
 ```bash
 python viz/check_voices.py           # every voice loads; counts agree with the file's own
-python viz/check_api.py              # every route answers, for five voices in three languages
+python viz/check_api.py              # every route answers, for five voices in three languages (or the ones named)
 python viz/check_page.py             # with the server running: every tab opens, no script errors
+python viz/check_mcp.py              # every MCP tool over stdio; the cost components add up to the target cost
 ```
+
+`check_api.py` also reads recording, unit and span audio from each voice's 16 kHz bank (and checks the WAVs are
+16 kHz), and checks that a voice without the bank or the model is refused when a run asks for it.
 
 `check_voices.py` is the one to run first after touching `parsers/voice.py`: a wrong layout shows up there as a
 count that disagrees (`cnts` against the unit table, the `ccos` size against the label count, Tom's 1,621,241
@@ -214,8 +283,11 @@ Kept short; the readers these were taken from are named at the top of `parsers/v
   pair that is not stored costs 1000.
 - `ckls` records are `{index, text, first unit, last unit (inclusive), recording name}`; `cklx` postings are
   positions into the same group of `ckls`.
-- A 16 kHz `.vdb` may be SPZ storage (fmt tag `0x535A`): one losslessly coded entry per recording, decoded on
-  demand with `en-US/crysmara/build_tools/spz.py`.
+- A 16 kHz `.vdb` is SPZ storage (fmt tag `0x535A`): one coded entry per recording, keeping only the spans units
+  use. Data `SPZ1` is lossless; `SPZ2` adds a qstep (header word 3) that scales every residual (CrysMara: 12).
+  `parsers/voice.py` decodes it itself (`spz_decode`, checked against `en-US/crysmara/build_tools/spz.py`), so a
+  deployed copy needs no build tools. `indx` offsets are PCM16 byte offsets, 4x the 8 kHz ones.
+- `.vdb` files are memory-mapped; only the header chunks are read when a voice loads, audio one recording at a time.
 
 ## Troubleshooting
 

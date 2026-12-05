@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -579,19 +580,90 @@ def _voice_assets(v, which=None):
     return str(v.vin_path), str(vdb.path), str(vcf)
 
 
-def _run_argv(eng, v, text, wav_path, which=None):
+def _flag(x):
+    """a request value -> True / False, or None when it was not given"""
+    if x is None or x == "":
+        return None
+    if isinstance(x, bool):
+        return x
+    return str(x).strip().lower() in ("1", "true", "on", "yes")
+
+
+def _synth_plan(v, k16, s2m, which=None):
+    """-> (flags, vdb file, mode) for one run, or (None, why, None) when the voice cannot do what was asked.
+    As the desktop GUI runs spfy (spfy/gui/src-tauri/src/main.rs synth_wav): --16k for the 16 kHz bank; -2 or --no-s2m
+    only when the choice was made, otherwise the voice's own .s2m-enable decides."""
+    o = v.synth_options()
+    flags = []
+    if k16:
+        if not o["vdb16"] or o["vdb16"] not in v.vdbs:
+            return None, f"{v.name} has no 16 kHz bank ({v.name}16.vdb)", None
+        which = o["vdb16"]
+        flags.append("--16k")
+    if s2m and not o["s215"]:
+        return None, f"{v.name} has no Speechify 2 model ({v.name}.s215)", None
+    if s2m is not None:
+        flags.append("-2" if s2m else "--no-s2m")
+    vdb = v.vdbs.get(which) if which else v.vdb()
+    mode = {"k16": bool(vdb is not None and vdb.rate == 16000), "s2m": o["s2m_default"] if s2m is None else s2m}
+    return flags, which, mode
+
+
+def _run_argv(eng, v, txt_path, wav_path, flags, which=None):
+    """The text goes in a file (-f), as the GUI passes it, so a text that starts with '-' is never read as a flag."""
     assets = _voice_assets(v, which)
     if not assets:
         return None
-    return eng["argv"] + ["--trace-stream", *assets, text, wav_path]
+    return eng["argv"] + ["--trace-stream", "--silent", *flags, "-f", txt_path, *assets, wav_path]
+
+
+def _synth_env(why_path):
+    """With SPFY_S2M_ERROR_FILE set, a Speechify 2 model that cannot be used makes spfy write the reason there, speak
+    nothing and exit 3, instead of quietly speaking with the 3.0.5 selector. The weekly update check (a GitHub request
+    after the WAV is written) is off: a page waiting on the run has no use for it."""
+    return dict(os.environ, SPFY_S2M_ERROR_FILE=why_path, SPFY_NO_UPDATE_CHECK="1")
+
+
+def _synth_error(v, rc, why_path, stderr):
+    """None when the run succeeded, else what to tell the user; paths of this machine are cut down to file names"""
+    msg = ""
+    if rc == 3:
+        try:
+            with open(why_path, encoding="utf-8", errors="replace") as f:
+                reason = f.read().strip()
+        except OSError:
+            reason = ""
+        if reason:
+            msg = f"Speechify 2 mode: {reason.rstrip('.')}."
+    if not msg and rc != 0:
+        msg = (stderr or "").strip()[-400:] or f"spfy exited with code {rc}"
+    if not msg:
+        return None
+    for d in (str(v.dir), str(v.dir.resolve()), PROJ_ROOT):
+        msg = msg.replace(d + os.sep, "")
+    return msg
+
+
+def _wav_name(kind):
+    return f"{kind}_{int(time.time())}_{secrets.token_hex(3)}.wav"
+
+
+def _trace_line(raw):
+    """one line of spfy's trace stream -> str. Word texts come from the front end in Latin-1 ("mañana" holds byte 0xF1),
+    so a line that is not UTF-8 is read as Latin-1."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
 
 
 @app.route('/api/synth', methods=['POST'])
 def api_synth():
-    """Batch trace for the Synthesis Tracer tab: runs spfy, reshapes its event stream."""
+    """Batch trace for the Synthesis Tracer tab: runs spfy, reshapes its event stream.
+    Body: text, voice, and optionally k16 (16 kHz bank), s2m (true = -2, false = --no-s2m, absent = the voice's default)."""
     body = request.get_json(force=True) or {}
     text = body.get("text", "")
-    if not text:
+    if not text or not text.strip():
         return jsonify({"error": "No text provided"}), 400
     vid = body.get("voice") or _default_voice()
     eng = _trace_engine()
@@ -600,22 +672,36 @@ def api_synth():
     v = V.get(PROJ_ROOT, vid)
     if v is None:
         return jsonify({"error": f"Voice '{vid}' not found"}), 404
+    flags, which, mode = _synth_plan(v, _flag(body.get("k16")), _flag(body.get("s2m")), body.get("vdb"))
+    if flags is None:
+        return jsonify({"error": which}), 400
     wav_dir = os.path.join(app.static_folder, "synth_output")
     os.makedirs(wav_dir, exist_ok=True)
-    wav_name = f"synth_{int(time.time())}.wav"
-    argv = _run_argv(eng, v, text, os.path.join(wav_dir, wav_name), body.get("vdb"))
-    if argv is None:
-        return jsonify({"error": f"Voice '{vid}' lacks a vdb or vcf"}), 404
-    try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        return jsonify({"error": "Synthesis timed out (120s)"}), 500
-    if proc.returncode != 0:
-        return jsonify({"error": f"Synthesis failed: {(proc.stderr or '').strip()[-400:]}"}), 500
+    wav_name = _wav_name("synth")
+    with tempfile.TemporaryDirectory(prefix="viz_synth_") as td:
+        txt, why = os.path.join(td, "text.txt"), os.path.join(td, "s2m.txt")
+        with open(txt, "w", encoding="utf-8") as f:
+            f.write(text)
+        argv = _run_argv(eng, v, txt, os.path.join(wav_dir, wav_name), flags, which)
+        if argv is None:
+            return jsonify({"error": f"Voice '{vid}' lacks a vdb or vcf"}), 404
+        try:
+            proc = subprocess.run(argv, capture_output=True, timeout=120, env=_synth_env(why))
+        except subprocess.TimeoutExpired:
+            return jsonify({"error": "Synthesis timed out (120s)"}), 500
+        err = _synth_error(v, proc.returncode, why, proc.stderr.decode("utf-8", "replace"))
+    if err:
+        try:
+            os.remove(os.path.join(wav_dir, wav_name))
+        except OSError:
+            pass
+        if err.startswith("Speechify 2 mode"):
+            return jsonify({"error": err, "mode": mode}), 400
+        return jsonify({"error": f"Synthesis failed: {err}", "mode": mode}), 500
 
     slots, picks, words, runs = {}, [], [], []
-    for line in proc.stdout.splitlines():
-        line = line.strip()
+    for raw in proc.stdout.splitlines():
+        line = _trace_line(raw).strip()
         if not line or line[0] != '{':
             continue
         try:
@@ -670,8 +756,10 @@ def api_synth():
         hp = dict(_unit_or_stub(v, best[0]))
         hp.update({"total": best[1], "n_cand": s.get("pool_n", len(cands)), "top": [{"uid": x, "total": t} for x, t in top], "anchor": u.get("anchor")})
         pre.append(hp)
+    vdb = v.vdbs.get(which) if which else v.vdb()
     return jsonify({"ok": True, "wav_url": f"/static/synth_output/{wav_name}", "wsola_units": wsola_units, "pre_prune_hps": pre,
-                    "word_phones": words, "n_hps": len(pre), "n_wsola": len(wsola_units)})
+                    "word_phones": words, "n_hps": len(pre), "n_wsola": len(wsola_units), "mode": mode,
+                    "vdb": vdb.path.name if vdb else None, "sample_rate": vdb.rate if vdb else None})
 
 
 @app.route('/api/synth/stream/status')
@@ -681,9 +769,15 @@ def api_synth_stream_status():
                     "how": eng.get("how"), "hint": eng.get("hint"), "platform": platform.system()})
 
 
+def sse(obj):
+    return f"data: {json.dumps(obj, separators=(',', ':'))}\n\n"
+
+
 @app.route('/api/synth/stream')
 def api_synth_stream():
-    """SSE: spawns spfy with tracing on and relays its NDJSON events as they arrive."""
+    """SSE: spawns spfy with tracing on and relays its NDJSON events as they arrive. Takes k16 and s2m as /api/synth
+    does; the meta event is given the run's vdb and mode. A voice that cannot do what was asked gets a single error
+    event (an EventSource never sees the body of an HTTP error)."""
     text = request.args.get("text", "").strip()
     if not text:
         return jsonify({"error": "No text provided"}), 400
@@ -693,33 +787,47 @@ def api_synth_stream():
     v, vid = _voice()
     if v is None:
         return jsonify({"error": f"Voice '{vid}' not found"}), 404
+    flags, which, mode = _synth_plan(v, _flag(request.args.get("k16")), _flag(request.args.get("s2m")), request.args.get("vdb"))
+    if flags is None:
+        return Response(sse({"stage": "error", "data": {"message": which}}), mimetype='text/event-stream',
+                        headers={'Cache-Control': 'no-cache'})
     wav_dir = os.path.join(app.static_folder, "synth_output")
     os.makedirs(wav_dir, exist_ok=True)
-    wav_name = f"live_{int(time.time())}.wav"
-    argv = _run_argv(eng, v, text, os.path.join(wav_dir, wav_name), request.args.get("vdb"))
+    wav_name = _wav_name("live")
+    wav_path = os.path.join(wav_dir, wav_name)
+    td = tempfile.mkdtemp(prefix="viz_live_")
+    txt, why = os.path.join(td, "text.txt"), os.path.join(td, "s2m.txt")
+    with open(txt, "w", encoding="utf-8") as f:
+        f.write(text)
+    argv = _run_argv(eng, v, txt, wav_path, flags, which)
     if argv is None:
+        shutil.rmtree(td, ignore_errors=True)
         return jsonify({"error": f"Voice '{vid}' lacks a vdb or vcf"}), 404
-
-    def sse(obj):
-        return f"data: {json.dumps(obj, separators=(',', ':'))}\n\n"
+    vdb = v.vdbs.get(which) if which else v.vdb()
 
     def generate():
-        errf = tempfile.TemporaryFile(mode="w+")
+        errf = tempfile.TemporaryFile(mode="w+b")
         try:
-            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=errf, text=True, bufsize=1)
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=errf, env=_synth_env(why))
         except Exception as e:  # noqa: BLE001
+            shutil.rmtree(td, ignore_errors=True)
             yield sse({"stage": "error", "data": {"message": str(e)}})
             return
         n = 0
         try:
-            for line in proc.stdout:
-                line = line.strip()
+            for raw in proc.stdout:
+                line = _trace_line(raw).strip()
                 if not line or line[0] != '{':
                     continue
                 try:
                     obj = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                # the Speechify 2 selector's own events (s2m_*) are for viz/spfy_mcp.py; the page has no use for them
+                if str(obj.get("stage", "")).startswith("s2m_"):
+                    continue
+                if obj.get("stage") == "meta":
+                    obj.setdefault("data", {}).update({"vdb": vdb.path.name if vdb else None, "mode": mode})
                 if obj.get("stage") in ("unit", "pick"):
                     d = obj.get("data", {})
                     u = v.unit(d.get("uid")) if isinstance(d.get("uid"), int) else None
@@ -737,11 +845,18 @@ def api_synth_stream():
                 proc.stdout.close()
             except Exception:  # noqa: BLE001
                 pass
-        if proc.returncode != 0 or n == 0:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
             errf.seek(0)
-            yield sse({"stage": "error", "data": {"message": "spfy stopped: " + (errf.read().strip()[-300:] or f"exit code {proc.returncode}")}})
+            err = _synth_error(v, proc.returncode, why, errf.read().decode("utf-8", "replace"))
+            errf.close()
+            shutil.rmtree(td, ignore_errors=True)
+        if err or n == 0:
+            msg = err or f"exit code {proc.returncode}"
+            yield sse({"stage": "error", "data": {"message": msg if msg.startswith("Speechify 2 mode") else "spfy stopped: " + msg[-300:]}})
             return
-        yield sse({"stage": "complete", "data": {"wav_url": f"/static/synth_output/{wav_name}"}})
+        yield sse({"stage": "complete", "data": {"wav_url": f"/static/synth_output/{wav_name}", "mode": mode}})
 
     return Response(generate(), mimetype='text/event-stream',
                     headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no', 'Connection': 'keep-alive'})

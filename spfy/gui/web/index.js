@@ -31,6 +31,9 @@ const tabsEl = $("palette-tabs");
 const panelsEl = $("palette-panels");
 const paletteToggle = $("palette-toggle");
 const paletteBody = $("palette-body");
+const k16Box = $("k16-box");
+const s2mBox = $("s2m-box");
+const optHelp = $("opt-help");
 
 const state = {
     voices: [],
@@ -38,6 +41,7 @@ const state = {
     activeSource: null,
     lastWav: null,       // Uint8Array of the most recent synthesis
     lastVoice: null,
+    lastOpts: null,      // { k16, s2m } the most recent synthesis was made with
     busy: false,
 };
 
@@ -440,6 +444,67 @@ function selectTab(index) {
 }
 
 // ---------------------------------------------------------------------
+// Per-voice options
+// ---------------------------------------------------------------------
+//
+// `--list-voices --json` says, per voice, where its 16 kHz bank (`vdb16`) and
+// its Speechify 2 model (`s215`) are, empty when it has none, and whether the
+// voice turns the mode on by itself (`s2m_default`, its .s2m-enable file).
+// A box the voice cannot honour is disabled, never silently ignored.
+//
+// The choices are remembered per voice, so switching from tomnoaa to jill and
+// back does not lose them. Same localStorage caveat as the palette.
+
+function currentVoice() {
+    return state.voices.find((v) => v.name === voiceSelect.value) || null;
+}
+
+function loadOpts(v) {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(`spfy.opts.${v.name}`) || "null"); } catch (_) { }
+    return {
+        k16: saved ? !!saved.k16 : false,
+        s2m: saved ? !!saved.s2m : !!v.s2m_default,
+    };
+}
+
+function storeOpts() {
+    const v = currentVoice();
+    if (!v) return;
+    try {
+        localStorage.setItem(`spfy.opts.${v.name}`,
+            JSON.stringify({ k16: k16Box.checked, s2m: s2mBox.checked }));
+    } catch (_) { }
+}
+
+function showOpts() {
+    const v = currentVoice();
+    const has16 = !!(v && v.vdb16);
+    const hasModel = !!(v && v.s215);
+    const o = v ? loadOpts(v) : { k16: false, s2m: false };
+    k16Box.disabled = !has16;
+    k16Box.checked = has16 && o.k16;
+    s2mBox.disabled = !hasModel;
+    s2mBox.checked = hasModel && o.s2m;
+    const missing = [];
+    if (v && !has16) missing.push(`no 16 kHz bank (${v.name}16.vdb)`);
+    if (v && !hasModel) missing.push(`no Speechify 2 model (${v.name}.s215)`);
+    optHelp.textContent = missing.length ? `${v.name} has ${missing.join(" and ")}.` : "";
+}
+
+/// What synth() is told: k16 as a plain flag; s2m only when it differs from
+/// what the voice does by itself, so `\!s2m` typed into the text still works
+/// for a voice whose mode is off.
+function synthOpts() {
+    const v = currentVoice();
+    const k16 = !k16Box.disabled && k16Box.checked;
+    let s2m = null;
+    if (!s2mBox.disabled && s2mBox.checked) s2m = true;
+    else if (v && v.s2m_default) s2m = false;
+    return { k16, s2m };
+}
+
+// ---------------------------------------------------------------------
 // Voices
 // ---------------------------------------------------------------------
 
@@ -466,6 +531,7 @@ async function loadVoices() {
         voiceSelect.appendChild(opt);
         voiceSelect.disabled = true;
         speakBtn.disabled = true;
+        showOpts();
         setStatus("No voices found.");
         return;
     }
@@ -480,6 +546,7 @@ async function loadVoices() {
     }
     voiceSelect.disabled = false;
     speakBtn.disabled = false;
+    showOpts();
     const n = state.voices.length;
     setStatus(`${n} voice${n === 1 ? "" : "s"} ready.`);
 }
@@ -523,7 +590,9 @@ async function speak() {
         // Comes back as an ArrayBuffer: the Rust side returns a binary IPC
         // response rather than a JSON array of samples, so a 30-second
         // utterance is a memcpy and not a 240k-element JSON parse.
-        const raw = await invoke("synth", { voice, text });
+        const opts = synthOpts();
+        const raw = await invoke("synth", { voice, text, k16: opts.k16, s2m: opts.s2m });
+        state.lastOpts = opts;
         bytes = new Uint8Array(raw);
     } catch (err) {
         setStatus("");
@@ -578,7 +647,9 @@ async function saveWav() {
     let path;
     try {
         path = await save({
-            defaultPath: `spfy_${state.lastVoice || "synth"}.wav`,
+            defaultPath: `spfy_${state.lastVoice || "synth"}`
+                + `${state.lastOpts && state.lastOpts.s2m ? "_s2m" : ""}`
+                + `${state.lastOpts && state.lastOpts.k16 ? "_16k" : ""}.wav`,
             filters: [{ name: "WAV audio", extensions: ["wav"] }],
         });
     } catch (err) {
@@ -683,6 +754,9 @@ speakBtn.addEventListener("click", speak);
 stopBtn.addEventListener("click", stopPlayback);
 saveBtn.addEventListener("click", saveWav);
 refreshBtn.addEventListener("click", loadVoices);
+voiceSelect.addEventListener("change", showOpts);
+k16Box.addEventListener("change", storeOpts);
+s2mBox.addEventListener("change", storeOpts);
 
 // Ctrl+Enter speaks from anywhere, Escape stops.
 //
