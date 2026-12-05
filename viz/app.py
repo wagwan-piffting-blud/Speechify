@@ -6,6 +6,7 @@ Every voice under <lang>/<voice>/ is served (en-US, es-MX, fr-CA, ...); the `voi
 "lang/name" or a bare name. All file layouts live in viz/parsers/voice.py. Synthesis tracing runs our own
 engine (spfy_synth_trace): native where a native build exists, never the vendor's Speechify.exe.
 """
+import collections
 import json
 import os
 import platform
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 PROJ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -862,7 +864,126 @@ def api_synth_stream():
                     headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no', 'Connection': 'keep-alive'})
 
 
+# ---------------------------------------------------------------------------
+# Speech for the web demo (spfy/wasm/web). A browser that cannot keep a downloaded voice (the iOS Google app's
+# built-in browser fetched it again on every visit) sends its text here and plays the WAV that comes back. Public, so
+# it is limited: the demo's voices only, a text cap, ten runs at once, and a per-client request budget.
+
+TTS_VOICES = {"tom", "tomnoaa", "crysmara", "jill", "mikecraig", "javier", "paulina", "felix"}
+TTS_ORIGIN_RE = re.compile(r"https://wagwan-piffting-blud\.github\.io|http://(127\.0\.0\.1|localhost)(:\d+)?")
+TTS_MAX_CHARS = 3000
+TTS_WINDOW_S, TTS_PER_WINDOW = 300, 40
+TTS_RUNS = threading.BoundedSemaphore(10)
+_tts_hits = {}
+_tts_lock = threading.Lock()
+
+
+def _tts_cors(resp):
+    origin = request.headers.get("Origin", "")
+    if TTS_ORIGIN_RE.fullmatch(origin):
+        resp.headers.update({
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+            "Access-Control-Expose-Headers": "X-Spfy-Synth-Ms",
+            "Access-Control-Max-Age": "86400",
+            "Vary": "Origin",
+        })
+    return resp
+
+
+def _tts_fail(msg, code, retry_after=None):
+    resp = jsonify({"error": msg})
+    resp.status_code = code
+    if retry_after:
+        resp.headers["Retry-After"] = str(retry_after)
+    return _tts_cors(resp)
+
+
+def _tts_client():
+    """The caller's address as Cloudflare passes it on through Nginx Proxy Manager. A request sent to the origin
+    directly can forge it and dodge the per-client budget; TTS_RUNS still caps the load."""
+    fwd = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    return request.headers.get("CF-Connecting-IP") or request.headers.get("X-Real-IP") or fwd or request.remote_addr or "?"
+
+
+def _tts_wait(client):
+    """0 when the client may run another synthesis now, else the seconds until it may"""
+    now = time.time()
+    with _tts_lock:
+        hits = _tts_hits.setdefault(client, collections.deque())
+        while hits and hits[0] <= now - TTS_WINDOW_S:
+            hits.popleft()
+        if len(hits) >= TTS_PER_WINDOW:
+            return int(hits[0] + TTS_WINDOW_S - now) + 1
+        hits.append(now)
+        if len(_tts_hits) > 5000:
+            for k in [k for k, q in _tts_hits.items() if not q or q[-1] <= now - TTS_WINDOW_S]:
+                del _tts_hits[k]
+    return 0
+
+
+@app.route('/api/tts', methods=['POST', 'OPTIONS'])
+def api_tts():
+    """Body (JSON): voice (a web demo voice id such as "tom"), text, and k16 / s2m (both off unless true, as the demo's
+    checkboxes start). Answers audio/wav, or JSON {error}."""
+    if request.method == 'OPTIONS':
+        return _tts_cors(Response(status=204))
+    body = request.get_json(force=True, silent=True) or {}
+    text = str(body.get("text", "")).strip()
+    vid = str(body.get("voice", ""))
+    if not text:
+        return _tts_fail("No text provided.", 400)
+    if len(text) > TTS_MAX_CHARS:
+        return _tts_fail(f"The text is over {TTS_MAX_CHARS} characters. Split it into shorter pieces.", 413)
+    if vid not in TTS_VOICES:
+        return _tts_fail(f"Unknown voice '{vid}'.", 404)
+    wait = _tts_wait(_tts_client())
+    if wait:
+        return _tts_fail(f"Too many requests. Try again in {wait} s.", 429, wait)
+    eng = _trace_engine()
+    v = V.get(PROJ_ROOT, vid) if eng["argv"] else None
+    if v is None:
+        return _tts_fail("Synthesis is unavailable on the server right now.", 503)
+    flags, which, _mode = _synth_plan(v, _flag(body.get("k16")) is True, _flag(body.get("s2m")) is True)
+    if flags is None:
+        return _tts_fail(which, 400)
+    assets = _voice_assets(v, which)
+    if not assets:
+        return _tts_fail("Synthesis is unavailable on the server right now.", 503)
+    if not TTS_RUNS.acquire(timeout=30):
+        return _tts_fail("The server is busy. Try again in a moment.", 503, 5)
+    try:
+        with tempfile.TemporaryDirectory(prefix="viz_tts_") as td:
+            txt, why, wav = (os.path.join(td, n) for n in ("text.txt", "s2m.txt", "out.wav"))
+            with open(txt, "w", encoding="utf-8") as f:
+                f.write(text)
+            t0 = time.time()
+            try:
+                proc = subprocess.run(eng["argv"] + ["--silent", *flags, "-f", txt, *assets, wav],
+                                      capture_output=True, timeout=90, env=_synth_env(why))
+            except subprocess.TimeoutExpired:
+                return _tts_fail("Synthesis took too long. Try a shorter text.", 504)
+            ms = int((time.time() - t0) * 1000)
+            err = _synth_error(v, proc.returncode, why, proc.stderr.decode("utf-8", "replace"))
+            if err:
+                if err.startswith("Speechify 2 mode"):
+                    return _tts_fail(err, 400)
+                app.logger.warning("tts %s failed: %s", vid, err)
+                return _tts_fail("Synthesis failed on the server.", 500)
+            with open(wav, "rb") as f:
+                data = f.read()
+    finally:
+        TTS_RUNS.release()
+    return _tts_cors(Response(data, mimetype="audio/wav",
+                              headers={"Cache-Control": "no-store", "X-Spfy-Synth-Ms": str(ms)}))
+
+
 PORT = int(os.environ.get('SPFY_VIZ_PORT', 5000))
+# Loopback unless asked: a public instance sits behind a reverse proxy. Flask's debug mode serves an interactive
+# debugger on any error, so it is opt-in for local work.
+HOST = os.environ.get('SPFY_VIZ_HOST', '127.0.0.1')
+DEBUG = os.environ.get('SPFY_VIZ_DEBUG') == '1'
 
 
 def main():
@@ -881,7 +1002,7 @@ def main():
     print(f"\n  Starting server on http://localhost:{PORT}...")
     print("=" * 60)
     # threaded so an open SSE stream does not block the page's other requests
-    app.run(host='0.0.0.0', port=PORT, debug=True, use_reloader=False, threaded=True)
+    app.run(host=HOST, port=PORT, debug=DEBUG, use_reloader=False, threaded=True)
 
 
 if __name__ == '__main__':

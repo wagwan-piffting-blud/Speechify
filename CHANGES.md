@@ -10,6 +10,8 @@
 
 - **Codebase cleanup/sweep.** The codebase has been updated to remove any remaining references to old, unused code and procedures/processes. Additionally, the codebase has been cleaned up and refactored to improve readability and maintainability. This includes removing any unused code, updating comments, and improving variable names and function signatures where appropriate.
 
+- **Fix a bug in the WASM demo.** The WASM demo now knows when the browser cannot save the voice banks or engine to local storage, and will now display a warning message to the user if this is the case, AND fall back to remote synthesis if so. This should prevent the demo from failing silently and repeatedly attempting to download the voice banks or engine when the browser is unable to save the voice banks or engine by itself. Thanks to Discord user stormhunter264 for reporting this issue.
+
 ## 2026-12-01
 
 - **It has officially been one year since the original Speechify for Windows patch was released on Internet Archive!** The patch has been downloaded and used by a large number of people over the past year, and has been a great success in terms of getting Speechify Tom working on modern Windows devices. Thank you to everyone who has supported the project and provided feedback over the past year. The project is still actively maintained, and I am always looking for ways to improve it. If you have any suggestions or feedback, please feel free to open an issue on the repository.

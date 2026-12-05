@@ -15,8 +15,9 @@ pip install -r viz/requirements.txt      # flask, numpy
 python viz/run_viz.py
 ```
 
-Open <http://localhost:5000>. `SPFY_VIZ_PORT` changes the port. Pick a voice in the top bar; voices are grouped by
-language folder.
+Open <http://localhost:5000>. `SPFY_VIZ_PORT` changes the port. It listens on 127.0.0.1 only; `SPFY_VIZ_HOST=0.0.0.0`
+opens it to the network. `SPFY_VIZ_DEBUG=1` turns on Flask's debug mode (an interactive debugger on errors, so never
+on a public instance). Pick a voice in the top bar; voices are grouped by language folder.
 
 The explorer tabs need only the voice files. The two tracer tabs also need a traced build of spfy (see
 [Synthesis tracing](#synthesis-tracing)).

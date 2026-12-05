@@ -222,24 +222,45 @@ def same_size(path, n):
         return False
 
 
+def same_bytes(fi, offset, dst, n):
+    """dst holds exactly the n bytes of the open file fi at offset.
+
+    Size alone is not enough: a rebuilt model's first part is threshold
+    bytes long in both builds, and keeping the old one staged a file of the
+    right size the engine could not load."""
+    if not same_size(dst, n):
+        return False
+    fi.seek(offset)
+    with dst.open("rb") as fd:
+        left = n
+        while left > 0:
+            k = min(COPY_CHUNK, left)
+            if fi.read(k) != fd.read(k):
+                return False
+            left -= k
+    return True
+
+
 def copy_whole(src, dst):
-    """Copy src -> dst unless dst already has the same size."""
+    """Copy src -> dst unless dst already holds the same bytes."""
     n = src.stat().st_size
-    if same_size(dst, n):
-        return
-    with src.open("rb") as fi, dst.open("wb") as fo:
-        while True:
-            b = fi.read(COPY_CHUNK)
-            if not b:
-                break
-            fo.write(b)
+    with src.open("rb") as fi:
+        if same_bytes(fi, 0, dst, n):
+            return
+        fi.seek(0)
+        with dst.open("wb") as fo:
+            while True:
+                b = fi.read(COPY_CHUNK)
+                if not b:
+                    break
+                fo.write(b)
 
 
 def split_file(src, dst_dir, base, threshold):
     """Split src into dst_dir/<base>.partNNN chunks of <= threshold bytes.
 
     Returns the list of part filenames (basename only). Skips writing a
-    chunk whose file already has the expected size (incremental rebuild).
+    chunk whose file already holds the same bytes (incremental rebuild).
     """
     total = src.stat().st_size
     n_parts = (total + threshold - 1) // threshold
@@ -250,8 +271,7 @@ def split_file(src, dst_dir, base, threshold):
             parts.append(name)
             dst = dst_dir / name
             want = min(threshold, total - i * threshold)
-            if same_size(dst, want):
-                fi.seek((i + 1) * threshold)
+            if same_bytes(fi, i * threshold, dst, want):
                 continue
             fi.seek(i * threshold)
             remaining = want
@@ -265,21 +285,26 @@ def split_file(src, dst_dir, base, threshold):
     return parts
 
 
-def file_sha(path):
-    """First 16 hex digits of the file's SHA-256: the browser cache key, so a
-    rebuilt voice file is re-downloaded even when its size is unchanged."""
+def file_sha(*paths):
+    """First 16 hex digits of the SHA-256 of the paths read end to end: the
+    browser cache key, so a rebuilt voice file is re-downloaded even when its
+    size is unchanged."""
     h = hashlib.sha256()
-    with path.open("rb") as f:
-        while True:
-            b = f.read(COPY_CHUNK)
-            if not b:
-                break
-            h.update(b)
+    for path in paths:
+        with path.open("rb") as f:
+            while True:
+                b = f.read(COPY_CHUNK)
+                if not b:
+                    break
+                h.update(b)
     return h.hexdigest()[:16]
 
 
 def stage_file(src, dst_dir, name, threshold, label):
-    """Copy or split one file into dst_dir; its manifest file entry."""
+    """Copy or split one file into dst_dir; its manifest file entry.
+
+    Exits if the staged copy does not read back as the source, so a bad
+    stage fails the build here rather than in the browser."""
     n = src.stat().st_size
     if n > threshold:
         parts = split_file(src, dst_dir, name, threshold)
@@ -287,7 +312,18 @@ def stage_file(src, dst_dir, name, threshold, label):
     else:
         copy_whole(src, dst_dir / name)
         parts = [name]
-    return {"name": name, "bytes": n, "sha": file_sha(src), "parts": parts}
+    # A file that changed between whole and split, or now has fewer parts,
+    # leaves pieces the manifest no longer names.
+    stale = [p for p in dst_dir.glob(f"{name}.part*") if p.name not in parts]
+    if parts != [name] and (dst_dir / name).exists():
+        stale.append(dst_dir / name)
+    for p in stale:
+        p.unlink()
+    sha = file_sha(src)
+    staged = file_sha(*(dst_dir / p for p in parts))
+    if staged != sha:
+        sys.exit(f"stage_voices: {label}/{name} staged as {staged}, source is {sha}")
+    return {"name": name, "bytes": n, "sha": sha, "parts": parts}
 
 
 def stage_extras(v, vdir, dst_dir, threshold, assets):

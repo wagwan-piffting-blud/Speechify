@@ -8,9 +8,16 @@
   --border:    #232936;
   --error:     #ff6b6b;
   --ok:        #4fd673;
+  --warn:      #e3b341;
 }
 
+:root { color-scheme: dark; }
+
 * { box-sizing: border-box; }
+
+/* Rules below set display on elements the script hides; without this they
+ * would win over the hidden attribute. */
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -90,6 +97,20 @@ progress::-webkit-progress-bar  { background: var(--border); border-radius: 3px;
 progress::-webkit-progress-value { background: var(--accent);  border-radius: 3px; }
 progress::-moz-progress-bar      { background: var(--accent); }
 
+.note {
+  margin: .75rem 0 0;
+  font-size: .9rem;
+  color: var(--warn);
+}
+
+.server-row { margin: 0 0 .25rem; }
+
+.hint {
+  margin: 0 0 .85rem;
+  font-size: .8rem;
+  color: var(--muted);
+}
+
 #synth-section {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -162,6 +183,12 @@ button:disabled              { opacity: .4; cursor: not-allowed; }
 #stop-btn, #save-btn         { background: var(--border); color: var(--fg); }
 #stop-btn:hover:not(:disabled), #save-btn:hover:not(:disabled) {
   background: #2d3548;
+}
+
+#player {
+  display: block;
+  width: 100%;
+  margin-top: 1rem;
 }
 
 .meta {

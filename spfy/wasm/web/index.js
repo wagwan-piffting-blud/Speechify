@@ -13,14 +13,27 @@
 //      split into <100 MB parts for GitHub Pages - stream them into the
 //      emscripten FS, then call spfy_wasm_init('/voice', prefix). Parts are
 //      kept in IndexedDB, so a return visit reads them from disk.
-//   4. On Speak: spfy_wasm_synth(text), read the int16 PCM from WASM
-//      memory, convert to Float32 [-1,1], feed an AudioBuffer.
-//   5. Stop cancels playback; Save packs the last PCM into a WAV blob.
+//   4. On Speak: spfy_wasm_synth(text), pack the int16 PCM from WASM memory
+//      into a WAV blob and play it in the page's <audio> player, which can
+//      be paused and seeked.
+//   5. Stop pauses and rewinds; Save downloads that same WAV.
+//
+// Server mode ("Synthesize on the server") skips steps 1 and 3: each Speak
+// posts the text to TTS_URL, which runs the native engine on the same voice
+// files and returns the WAV. It is on by default in the in-app browsers
+// that cannot keep a downloaded voice.
 //
 // Nothing is baked into the module: the page starts as just the ~14 MB
 // wasm + tiny JS and pulls a voice only when one is chosen.
 
 const MANIFEST_URL = "voices/manifest.json";
+const TTS_URL = "https://speechifyviz.wagspuzzle.space/api/tts";
+const SERVER_KEY = "spfy-server-synth";
+
+// iOS in-app browsers (Google, Facebook, Instagram): the Google app's fetched
+// the whole voice again on every visit.
+const inAppBrowser = () => /iPhone|iPad|iPod/.test(navigator.userAgent)
+    && /\b(GSA|FBAN|FBAV|Instagram)\b/.test(navigator.userAgent);
 
 function loadEmscriptenFactory() {
     // The emscripten output is built with -s MODULARIZE=1
@@ -47,12 +60,15 @@ function loadEmscriptenFactory() {
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
 const progressEl = $("load-progress");
+const cacheNote = $("cache-note");
+const serverToggle = $("server-toggle");
 const voiceSelect = $("voice-select");
 const synthSec = $("synth-section");
 const textInput = $("text-input");
 const speakBtn = $("speak-btn");
 const stopBtn = $("stop-btn");
 const saveBtn = $("save-btn");
+const player = $("player");
 const metaBox = $("meta");
 const metaRate = $("meta-rate");
 const metaSamps = $("meta-samples");
@@ -77,10 +93,9 @@ const state = {
     api: null,           // cwrap'd entry points for state.module
     currentVoice: null,  // id of the voice currently loaded
     loading: false,
-    audioCtx: null,
-    activeSource: null,
-    lastPcm: null,       // Int16Array, the last synthesis
-    lastRate: 0,
+    lastUrl: null,       // object URL of the last synthesis's WAV
+    noteSeq: 0,          // bumped per voice load; a late cache note for an older load is dropped
+    server: false,       // synthesize on TTS_URL instead of in the page
 };
 
 const MB = 1024 * 1024;
@@ -134,21 +149,111 @@ async function createModuleForLang(lang) {
 // is used only while it carries the manifest's sha for its file (external
 // voices without a sha fall back to the byte count), so a rebuilt voice is
 // fetched again. Keyed per PART, which keeps every stored blob under 100 MB.
+//
+// A write that fails (no storage, over quota) or a saved file the browser
+// later deleted used to show only in the console, so a phone that could not
+// keep a voice downloaded it again on every visit with no word why. Both now
+// put a note under the status line.
 const VOICE_DB = "spfy-voice-cache";
 const VOICE_STORE = "parts";
 let voiceDbPromise = null;
 
+const noStorage = (cause) => Object.assign(new Error("site storage unavailable"), { name: "NoStorage", cause });
+
 function openVoiceDb() {
     if (!voiceDbPromise) {
         voiceDbPromise = new Promise((resolve, reject) => {
-            if (!window.indexedDB) { reject(new Error("IndexedDB unavailable")); return; }
-            const req = indexedDB.open(VOICE_DB, 1);
+            if (!window.indexedDB) { reject(noStorage()); return; }
+            let req;
+            try {
+                req = indexedDB.open(VOICE_DB, 1);
+            } catch (err) {
+                reject(noStorage(err));
+                return;
+            }
             req.onupgradeneeded = () => req.result.createObjectStore(VOICE_STORE);
             req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
+            req.onerror = () => reject(noStorage(req.error));
         });
     }
     return voiceDbPromise;
+}
+
+// Which files were saved whole, and at which sha, kept in localStorage: a
+// file that misses the cache at the sha it was saved under was deleted by
+// the browser, not rebuilt.
+const SAVED_KEY = "spfy-saved-files";
+
+function savedMarks() {
+    try {
+        return JSON.parse(localStorage.getItem(SAVED_KEY)) || {};
+    } catch (_) {
+        return {};
+    }
+}
+
+function markSaved(voice, f) {
+    try {
+        const marks = savedMarks();
+        marks[`${voice.id}/${f.name}`] = { sha: f.sha || "", at: Date.now() };
+        localStorage.setItem(SAVED_KEY, JSON.stringify(marks));
+    } catch (_) { /* no localStorage: no eviction notes */ }
+}
+
+let persistAsked = false;
+
+// Saved data is "best effort" until the browser grants persistence; then it
+// is not cleared to free space. Browsers decide without a prompt, except
+// Firefox, which asks once.
+function askPersist() {
+    if (persistAsked || !navigator.storage || !navigator.storage.persist) return;
+    persistAsked = true;
+    navigator.storage.persist()
+        .then((ok) => console.info(`[spfy] persistent storage ${ok ? "granted" : "not granted"}`))
+        .catch(() => { });
+}
+
+// bytes: the size of the file that failed to store.
+async function whyNotSaved(err, bytes) {
+    const fix = " Opening the page in Chrome or Safari, outside private browsing, usually fixes this.";
+    if (err.name === "NoStorage") {
+        return "This browser doesn't let the page store data (private browsing and some in-app browsers block it)." + fix;
+    }
+    if (err.name === "QuotaExceededError") {
+        // The estimate can claim plenty of room while writes fail; quote it
+        // only when it explains the failure.
+        try {
+            const { quota, usage } = await navigator.storage.estimate();
+            if (quota && quota - (usage || 0) < bytes) {
+                return `The browser gives this page ${fmtMB(quota)} MB of storage, and ${fmtMB(usage || 0)} MB of it is in use.` + fix;
+            }
+        } catch (_) { /* no estimate */ }
+        return "The browser has no storage space left for this page." + fix;
+    }
+    return `The browser refused to store it (${err.name || err}).`;
+}
+
+const SKIP_DOWNLOADS = " To skip downloads, tick \"Synthesize on the server\" above.";
+
+// After a download: say if it could not be saved, or if it had been saved
+// before and the browser deleted it since.
+async function noteCaching(what, result) {
+    const seq = state.noteSeq;
+    const fail = await result.saved;
+    let text = "";
+    if (fail) {
+        text = `${what} couldn't be saved on this device, so it will download again next time. `
+            + await whyNotSaved(fail.err, fail.bytes) + SKIP_DOWNLOADS;
+    } else if (result.evictedAt) {
+        const when = new Date(result.evictedAt).toLocaleDateString();
+        text = `${what} was saved on this device on ${when}, but the browser has since deleted it, so it `
+            + "downloaded again. Browsers delete saved site data when the device is low on space or the "
+            + "site goes unused for a while." + SKIP_DOWNLOADS;
+    }
+    if (!fail && result.stored) askPersist();
+    if (!text || seq !== state.noteSeq) return;
+    cacheNote.textContent = text;
+    cacheNote.hidden = false;
 }
 
 async function voiceStore(mode, op) {
@@ -178,10 +283,14 @@ async function cachedPart(voice, f, k) {
     }
 }
 
+// Resolves to null once stored, or to the error.
 function storePart(voice, f, k, blob) {
     return voiceStore("readwrite", (s) =>
         s.put({ sha: f.sha || "", blob, savedAt: Date.now() }, partKey(voice, f, k)))
-        .catch((err) => console.warn("[spfy] voice cache write failed:", err));
+        .then(() => null, (err) => {
+            console.warn("[spfy] voice cache write failed:", err);
+            return err || new Error("write failed");
+        });
 }
 
 async function pump(readable, sink) {
@@ -195,8 +304,10 @@ async function pump(readable, sink) {
 
 // Stream one voice's files into /voice on the module FS. Each file may be
 // a single object or a list of <100 MB parts; parts are written back to
-// back so the reassembled file is byte-identical. Returns how many bytes
-// came from the browser cache.
+// back so the reassembled file is byte-identical. Returns { fromCache:
+// bytes read from the browser cache, saved: promise of the first failed
+// file's { err, bytes } or null, stored: whether anything was written, evictedAt:
+// newest save time of a file the browser has since deleted, or 0 }.
 function fetchVoiceIntoFS(voice, onProgress) {
     return fetchFilesIntoFS(voice, voice.files, voice.totalBytes, onProgress);
 }
@@ -232,7 +343,9 @@ async function fetchFilesIntoFS(voice, files, totalBytes, onProgress) {
         return p;
     }));
 
-    let done = 0, fromCache = 0;
+    let done = 0, fromCache = 0, evictedAt = 0;
+    const marks = savedMarks();
+    const saves = [];
     for (let i = 0; i < files.length; ++i) {
         const f = files[i];
         const stream = FS.open("/voice/" + f.name, "w");
@@ -269,19 +382,43 @@ async function fetchFilesIntoFS(voice, files, totalBytes, onProgress) {
         }
         // cache only a file that arrived whole and at the manifest's size; a host still serving an older build
         // is used this once and asked again next time
-        if (pos === f.bytes) {
-            for (const [k, blob] of fresh) storePart(voice, f, k, blob);
+        if (pos === f.bytes && fresh.length) {
+            const mark = marks[`${voice.id}/${f.name}`];
+            if (mark && mark.sha === (f.sha || "")) evictedAt = Math.max(evictedAt, mark.at);
+            saves.push(Promise.all(fresh.map(([k, blob]) => storePart(voice, f, k, blob)))
+                .then((errs) => {
+                    const err = errs.find(Boolean);
+                    if (!err) markSaved(voice, f);
+                    return err ? { err, bytes: f.bytes } : null;
+                }));
         } else if (fresh.length) {
             console.warn(`[spfy] ${f.name}: got ${pos} bytes, the manifest says ${f.bytes}; not cached`);
         }
     }
-    return fromCache;
+    return {
+        fromCache,
+        saved: Promise.all(saves).then((errs) => errs.find(Boolean) || null),
+        stored: saves.length > 0,
+        evictedAt,
+    };
 }
 
 async function loadVoice(voiceId) {
     if (state.loading) return;
     const voice = state.manifest.voices.find((v) => v.id === voiceId);
     if (!voice) return;
+
+    if (state.server) {
+        state.noteSeq += 1;
+        cacheNote.hidden = true;
+        state.currentVoice = voice.id;
+        showOptions(voice);
+        setStatus(`Ready - ${voice.display}, synthesized on the server.`, "ok");
+        progressEl.value = 100;
+        synthSec.hidden = false;
+        speakBtn.disabled = false;
+        return;
+    }
 
     // Gate the heavy voices behind an explicit confirm.
     if (voice.large) {
@@ -296,8 +433,11 @@ async function loadVoice(voiceId) {
 
     state.loading = true;
     voiceSelect.disabled = true;
+    serverToggle.disabled = true;
     speakBtn.disabled = true;
     progressEl.value = 0;
+    state.noteSeq += 1;
+    cacheNote.hidden = true;
 
     try {
         // Always mint a fresh module instance for the selected voice. The
@@ -312,11 +452,13 @@ async function loadVoice(voiceId) {
         const total = voice.totalBytes;
         setStatus(`Downloading ${voice.display} … 0 / ${fmtMB(total)} MB`);
         const t0 = performance.now();
-        const fromCache = await fetchVoiceIntoFS(voice, (dl, _total, fromDisk) => {
+        const got = await fetchVoiceIntoFS(voice, (dl, _total, fromDisk) => {
             progressEl.value = total ? (dl / total) * 100 : 0;
             setStatus(`${fromDisk ? "Loading cached" : "Downloading"} ${voice.display} … `
                       + `${fmtMB(dl)} / ${fmtMB(total)} MB`);
         });
+        const fromCache = got.fromCache;
+        noteCaching(voice.display, got);
 
         setStatus(`Loading ${voice.display} …`);
         const rc = state.api.init("/voice", voice.prefix);
@@ -326,7 +468,6 @@ async function loadVoice(voiceId) {
         }
 
         state.currentVoice = voice.id;
-        state.lastRate = state.api.sampleRate();
         showOptions(voice);
         const dt = (performance.now() - t0).toFixed(0);
         const src = fromCache >= total ? " from browser cache"
@@ -341,6 +482,21 @@ async function loadVoice(voiceId) {
     } finally {
         state.loading = false;
         voiceSelect.disabled = false;
+        serverToggle.disabled = false;
+    }
+}
+
+function setServerMode(on, remember) {
+    state.server = on;
+    serverToggle.checked = on;
+    if (remember) {
+        try { localStorage.setItem(SERVER_KEY, on ? "1" : "0"); } catch (_) { /* not remembered */ }
+    }
+    if (on) {
+        // The page engine and its voice copy are only weight now.
+        state.module = null;
+        state.api = null;
+        state.moduleLang = null;
     }
 }
 
@@ -361,10 +517,12 @@ function showOptions(voice) {
     s2mLabel.hidden = !voice.s2m;
     khzLabel.hidden = !voice.bank16;
     if (voice.s2m) {
-        s2mText.textContent = `Speechify 2 selection (2.1.5 model, ${fmtMB(voice.s2m.totalBytes)} MB download)`;
+        s2mText.textContent = state.server ? "Speechify 2 selection (2.1.5 model)"
+            : `Speechify 2 selection (2.1.5 model, ${fmtMB(voice.s2m.totalBytes)} MB download)`;
     }
     if (voice.bank16) {
-        khzText.textContent = `16 kHz audio (${fmtMB(voice.bank16.totalBytes)} MB download)`;
+        khzText.textContent = state.server ? "16 kHz audio"
+            : `16 kHz audio (${fmtMB(voice.bank16.totalBytes)} MB download)`;
     }
     optionsBox.hidden = !voice.s2m && !voice.bank16;
 }
@@ -375,11 +533,12 @@ async function ensureExtra(voice, key, what) {
     const ex = voice[key];
     const total = ex.totalBytes;
     progressEl.value = 0;
-    await fetchFilesIntoFS(voice, ex.files, total, (dl, _t, fromDisk) => {
+    const got = await fetchFilesIntoFS(voice, ex.files, total, (dl, _t, fromDisk) => {
         progressEl.value = total ? (dl / total) * 100 : 0;
         setStatus(`${fromDisk ? "Loading cached" : "Downloading"} ${what} … `
                   + `${fmtMB(dl)} / ${fmtMB(total)} MB`);
     });
+    noteCaching(what, got);
     progressEl.value = 100;
     state.extra[key] = true;
     return true;
@@ -394,6 +553,10 @@ function optionsBusy(busy) {
 
 async function toggleS2m() {
     const voice = currentVoice();
+    if (state.server && voice) {
+        setStatus(`Speechify 2 selection ${s2mToggle.checked ? "on" : "off"}.`, "ok");
+        return;
+    }
     if (!voice || !voice.s2m || !state.api) return;
     if (!s2mToggle.checked) {
         setStatus("Speechify 2 selection off.", "ok");
@@ -432,8 +595,12 @@ async function toggleS2m() {
 
 async function toggleKhz() {
     const voice = currentVoice();
-    if (!voice || !state.api) return;
     const want = khzToggle.checked ? 16 : 8;
+    if (state.server && voice) {
+        setStatus(`${voice.display} at ${want} kHz.`, "ok");
+        return;
+    }
+    if (!voice || !state.api) return;
     optionsBusy(true);
     try {
         if (want === 16) await ensureExtra(voice, "bank16", `${voice.display}'s 16 kHz bank`);
@@ -441,7 +608,6 @@ async function toggleKhz() {
         await paint();
         const rc = state.api.initKhz("/voice", voice.prefix, want);
         if (rc !== 0) throw new Error(`Voice load at ${want} kHz failed (code ${rc}).`);
-        state.lastRate = state.api.sampleRate();
         setStatus(`${voice.display} at ${want} kHz.`, "ok");
     } catch (err) {
         console.error(err);
@@ -498,35 +664,115 @@ async function boot() {
                      `catalog; opening '${chosen}'`);
     }
     voiceSelect.value = chosen;
+
+    let saved = null;
+    try { saved = localStorage.getItem(SERVER_KEY); } catch (_) { /* nothing remembered */ }
+    const auto = saved === null && inAppBrowser();
+    setServerMode(saved === "1" || auto, false);
+    serverToggle.addEventListener("change", () => {
+        setServerMode(serverToggle.checked, true);
+        loadVoice(voiceSelect.value);
+    });
+
     await loadVoice(chosen);
+    if (auto) {
+        cacheNote.textContent = "Server synthesis is on because this looks like an in-app browser, which "
+            + "often can't keep a downloaded voice between visits. Untick it to download the voice instead.";
+        cacheNote.hidden = false;
+    }
 }
 
 // ---------------------------------------------------------------------
 // Synth + playback
 // ---------------------------------------------------------------------
 
-function ensureAudio() {
-    if (!state.audioCtx) {
-        state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    if (state.audioCtx.state === "suspended") state.audioCtx.resume();
-    return state.audioCtx;
+function stopPlayback() {
+    player.pause();
+    if (state.lastUrl) player.currentTime = 0;
 }
 
-function stopPlayback() {
-    if (state.activeSource) {
-        try { state.activeSource.stop(); } catch (_) { }
-        state.activeSource.disconnect();
-        state.activeSource = null;
+// Play a finished synthesis and show its numbers; both paths end here.
+function showResult(wav, nSamples, rate, dt, where) {
+    if (state.lastUrl) URL.revokeObjectURL(state.lastUrl);
+    state.lastUrl = URL.createObjectURL(wav);
+
+    const done = `Synthesized ${nSamples.toLocaleString()} samples${where} in ${dt} ms.`;
+    setStatus(done, "ok");
+
+    metaRate.textContent = `Sample rate: ${rate} Hz`;
+    metaSamps.textContent = `Duration: ${(nSamples / rate).toFixed(2)} s`;
+    metaElapsed.textContent = `Synth time: ${dt} ms`;
+    metaBox.hidden = false;
+
+    saveBtn.disabled = false;
+    speakBtn.disabled = false;   // re-enable for back-to-back synth
+
+    player.src = state.lastUrl;
+    player.hidden = false;
+    // A long synthesis can outlast the click's permission to start audio
+    // (Safari especially); the player is then one press away.
+    player.play().catch((err) => {
+        if (err.name === "NotAllowedError") setStatus(`${done} Press play to listen.`, "ok");
+    });
+}
+
+// { rate, samples } from a WAV's fmt and data chunks, or null.
+function wavInfo(buf) {
+    const dv = new DataView(buf);
+    if (dv.byteLength < 12 || dv.getUint32(0) !== 0x52494646 || dv.getUint32(8) !== 0x57415645) return null;
+    let rate = 0, align = 0;
+    for (let off = 12; off + 8 <= dv.byteLength;) {
+        const id = dv.getUint32(off), size = dv.getUint32(off + 4, true);
+        if (id === 0x666d7420 && off + 20 <= dv.byteLength) {          // "fmt "
+            rate = dv.getUint32(off + 12, true);
+            align = dv.getUint16(off + 20, true);
+        } else if (id === 0x64617461) {                                 // "data"
+            return rate && align ? { rate, samples: Math.floor(size / align) } : null;
+        }
+        off += 8 + size + (size & 1);
     }
-    stopBtn.disabled = true;
-    speakBtn.disabled = false;
+    return null;
+}
+
+async function speakServer(text) {
+    stopPlayback();
+    speakBtn.disabled = true;
+    const s2m = s2mToggle.checked && !s2mLabel.hidden;
+    const k16 = khzToggle.checked && !khzLabel.hidden;
+    setStatus(s2m ? "Synthesizing on the server with Speechify 2 selection…" : "Synthesizing on the server…");
+    const t0 = performance.now();
+    try {
+        let resp;
+        try {
+            resp = await fetch(TTS_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ voice: state.currentVoice, text, s2m, k16 }),
+            });
+        } catch (_) {
+            throw new Error("Couldn't reach the synthesis server. Check the connection, or untick "
+                + "\"Synthesize on the server\" to download the voice instead.");
+        }
+        if (!resp.ok) {
+            let why = `HTTP ${resp.status}`;
+            try { why = (await resp.json()).error || why; } catch (_) { /* not JSON */ }
+            throw new Error(`Server synthesis failed: ${why}`);
+        }
+        const wav = await resp.blob();
+        const info = wavInfo(await wav.slice(0, 4096).arrayBuffer());
+        if (!info || !info.samples) throw new Error("The server sent back no audio.");
+        showResult(wav, info.samples, info.rate, (performance.now() - t0).toFixed(0), " on the server");
+    } catch (err) {
+        setStatus(err.message || String(err), "error");
+        speakBtn.disabled = false;
+    }
 }
 
 async function speak() {
-    if (!state.currentVoice || !state.api) return;
     let text = textInput.value.trim();
-    if (!text) return;
+    if (!state.currentVoice || !text) return;
+    if (state.server) return speakServer(text);
+    if (!state.api) return;
 
     stopPlayback();
     speakBtn.disabled = true;
@@ -567,42 +813,10 @@ async function speak() {
         return;
     }
 
-    // The pointer is into the wasm module's HEAP16 view. Copy out so a
-    // future synth (which may realloc the buffer) can't invalidate the
-    // typed-array view we hand to AudioBuffer.
-    const pcmView = state.module.HEAP16.subarray(ptr >> 1, (ptr >> 1) + nSamples);
-    const pcmCopy = new Int16Array(pcmView);   // .slice(), basically
-    state.lastPcm = pcmCopy;
-    state.lastRate = rate;
-
-    const dt = (performance.now() - t0).toFixed(0);
-    setStatus(`Synthesized ${nSamples.toLocaleString()} samples in ${dt} ms.`, "ok");
-
-    metaRate.textContent = `Sample rate: ${rate} Hz`;
-    metaSamps.textContent = `Duration: ${(nSamples / rate).toFixed(2)} s`;
-    metaElapsed.textContent = `Synth time: ${dt} ms`;
-    metaBox.hidden = false;
-
-    saveBtn.disabled = false;
-
-    // Convert s16 → f32 [-1, 1] for Web Audio.
-    const audio = ensureAudio();
-    const float = new Float32Array(nSamples);
-    for (let i = 0; i < nSamples; i++) float[i] = pcmCopy[i] / 32768;
-
-    const buf = audio.createBuffer(1, nSamples, rate);
-    buf.copyToChannel(float, 0);
-
-    const src = audio.createBufferSource();
-    src.buffer = buf;
-    src.connect(audio.destination);
-    src.onended = () => {
-        if (state.activeSource === src) stopPlayback();
-    };
-    src.start();
-    state.activeSource = src;
-    stopBtn.disabled = false;
-    speakBtn.disabled = false;   // re-enable for back-to-back synth
+    // packWav copies the samples out of the wasm heap before anything can
+    // realloc it.
+    const wav = packWav(state.module.HEAP16.subarray(ptr >> 1, (ptr >> 1) + nSamples), rate);
+    showResult(wav, nSamples, rate, (performance.now() - t0).toFixed(0), "");
 }
 
 // ---------------------------------------------------------------------
@@ -636,16 +850,13 @@ function packWav(pcm, rate) {
 }
 
 function downloadWav() {
-    if (!state.lastPcm) return;
-    const blob = packWav(state.lastPcm, state.lastRate);
-    const url = URL.createObjectURL(blob);
+    if (!state.lastUrl) return;
     const a = document.createElement("a");
-    a.href = url;
+    a.href = state.lastUrl;
     a.download = `spfy_${state.currentVoice || "synth"}.wav`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
 }
 
 // ---------------------------------------------------------------------
@@ -661,6 +872,9 @@ speakBtn.addEventListener("click", () => {
 });
 stopBtn.addEventListener("click", stopPlayback);
 saveBtn.addEventListener("click", downloadWav);
+// The player also fires "pause" when it reaches the end.
+player.addEventListener("play", () => { stopBtn.disabled = false; });
+player.addEventListener("pause", () => { stopBtn.disabled = true; });
 s2mToggle.addEventListener("change", toggleS2m);
 khzToggle.addEventListener("change", toggleKhz);
 

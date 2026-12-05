@@ -24,8 +24,19 @@
                         <option>Loading…</option>
                     </select>
                 </div>
+                <div class="options server-row">
+                    <label id="server-label">
+                        <input id="server-toggle" type="checkbox" />
+                        <span>Synthesize on the server</span>
+                    </label>
+                </div>
+                <p class="hint">
+                    Nothing is downloaded: your text is sent to speechifyviz.wagspuzzle.space
+                    and the audio comes back. For browsers that can't keep a downloaded voice.
+                </p>
                 <div id="status" class="status">Loading WebAssembly module...</div>
                 <progress id="load-progress" max="100" value="0"></progress>
+                <p id="cache-note" class="note" role="status" hidden></p>
             </section>
             <section id="synth-section" hidden>
                 <label for="text-input">Text</label>
@@ -46,6 +57,7 @@
                     <button id="stop-btn" type="button" disabled>Stop</button>
                     <button id="save-btn" type="button" disabled>Save WAV</button>
                 </div>
+                <audio id="player" controls preload="auto" hidden></audio>
                 <div id="meta" class="meta" hidden>
                     <span id="meta-rate"></span>
                     <span id="meta-samples"></span>
@@ -58,7 +70,8 @@
                     SWIttsFe front-end (POS tagging, syllabification, prosody), USel
                     viterbi DP, WSOLA concatenative synth. A voice is fetched once,
                     then cached by the browser; all synthesis runs locally - no
-                    network calls after a voice is loaded.
+                    network calls after a voice is loaded - unless "Synthesize on
+                    the server" is ticked, which runs the same engine natively there.
                 </p>
             </footer>
         </main>

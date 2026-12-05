@@ -77,6 +77,10 @@ name: Build installer
 on:
   push:
     branches: ["main"]
+    # Nothing here builds from spfy/wasm; deploy-wasm-pages.yml covers it.
+    # A push that also changes anything outside it still runs this.
+    paths-ignore:
+      - "spfy/wasm/**"
   workflow_dispatch:
     inputs:
       version_override:

@@ -72,6 +72,16 @@ def status_text(drv):
         return ""
 
 
+def status_is_error(drv):
+    """The page marks every failure with setStatus(..., "error"), whatever
+    the wording ("Speechify 2 mode: the model ... cannot be loaded" has
+    neither "failed" nor "error" in it)."""
+    try:
+        return "error" in drv.find_element(By.ID, "status").get_attribute("class").split()
+    except Exception:
+        return False
+
+
 def wait_status(drv, needle, timeout, label):
     t0, last = time.time(), ""
     while time.time() - t0 < timeout:
@@ -82,7 +92,7 @@ def wait_status(drv, needle, timeout, label):
         low = txt.lower()
         if needle.lower() in low:
             return
-        if ("failed" in low or low.startswith("error")) and needle.lower() not in low:
+        if status_is_error(drv) or "failed" in low or low.startswith("error"):
             raise RuntimeError(f"error status waiting for '{needle}': {txt}")
         time.sleep(0.5)
     raise TimeoutError(f"timed out ({timeout}s) waiting for '{needle}' (last: {last})")
