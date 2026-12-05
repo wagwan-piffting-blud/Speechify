@@ -216,8 +216,8 @@ target_include_directories(spfy_time_stretch
     PRIVATE ${CMAKE_SOURCE_DIR}/src/dsp)
 target_link_libraries(spfy_time_stretch PRIVATE spfy_dsp)
 
-# A/B tester for the TD-PSOLA F0 retarget (Speechify-4 contour flattening;
-# see reveng/spfy4/15_psola_probe.md). Post-processes rendered PCM.
+# A/B tester for the TD-PSOLA F0 retarget (Speechify-4 contour flattening).
+# Post-processes rendered PCM.
 add_executable(spfy_f0_flatten spfy_f0_flatten.c)
 target_include_directories(spfy_f0_flatten
     PRIVATE ${CMAKE_SOURCE_DIR}/src/dsp)
@@ -303,7 +303,7 @@ target_include_directories(spfy_fe_synth
 target_link_libraries(spfy_fe_synth PRIVATE spfy_fe_handwritten spfy_voice spfy_common)
 endif()
 
-# Gate tests for the prosody stage (reveng/spfy4/PLAN_PROSODY_STAGE.md).
+# Gate tests for the optional prosody stage (Speechify 4 mode).
 # The identity check here is what the whole stage rests on.
 add_executable(spfy_prosody_test spfy_prosody_test.c)
 target_link_libraries(spfy_prosody_test PRIVATE spfy_prosody spfy_common)

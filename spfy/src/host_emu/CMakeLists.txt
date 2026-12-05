@@ -1,16 +1,14 @@
 # spfy/src/host_emu/CMakeLists.txt - portable x86 PE32 emulator
 #
 # Builds a host-agnostic interpreter that runs the unmodified 32-bit
-# SWIttsFe-en-US.dll on top of any compiler / pointer size. This is the
-# cross-platform alternative to src/host/ (which only works on x86
-# Windows). Used by:
+# SWIttsFe-<lang>.dll on top of any compiler / pointer size. It is the only
+# FE backend, on every target (see README.md). Added by:
 #
-#   - spfy/src/fe_host/  (the only FE backend)          - phase 2 wiring
-#   - spfy/wasm/                                        - phase 4 cross-build
-#   - /mnt/d/Android/Spfy/app/src/main/cpp/CMakeLists.txt   - phase 4 NDK build
+#   - spfy/src/fe_host/CMakeLists.txt   (desktop builds)
+#   - spfy/wasm/CMakeLists.txt
+#   - the Android project, which lives outside this repo
 #
-# Unlike src/host/, this target has NO 32-bit pointer-size gate. The
-# emulator IS the 32-bit-ness; the host build can be 64-bit.
+# The emulator IS the 32-bit-ness; the host build can be any pointer size.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -82,10 +80,8 @@ elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     #
     # The conversion-class suppressions below answer the root CMakeLists'
     # -Wconversion / -Wsign-conversion / -Wmissing-prototypes /
-    # -Wmisleading-indentation set. They fire in bulk (~250) only on
-    # 64-bit hosts, where this file set is compiled for the first time
-    # (32-bit x86 builds take the native src/host/ loader instead). The
-    # noise is inherent to the job: an x86 decoder mixes uint8/16/32 and
+    # -Wmisleading-indentation set. They fire in bulk (~250), mostly on
+    # 64-bit hosts. The noise is inherent to the job: an x86 decoder mixes uint8/16/32 and
     # signed/unsigned displacements on nearly every line, and narrows
     # between guest 32-bit words and host size_t/pointers constantly.
     # Suppressed deliberately and target-scoped - same precedent as
@@ -109,8 +105,8 @@ if(NOT WIN32 AND NOT EMSCRIPTEN)
     target_link_libraries(spfy_host_emu PUBLIC m)
 endif()
 
-# Phase 1 smoke-test harness - only built when requested so the
-# audit/CI build stays focused on the library.
+# Smoke test (boots the DLL and drains one utterance) - only built when
+# requested so the normal build stays focused on the library.
 option(SPFY_HOST_EMU_BUILD_TESTS "Build the host_emu smoke test executable" OFF)
 if(SPFY_HOST_EMU_BUILD_TESTS)
     add_executable(test_emu_boot test_emu_boot.c)

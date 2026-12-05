@@ -85,8 +85,8 @@ int spfy_hash_lookup(const spfy_hash_t *h,
      * the guard here is right -- a miss is a miss -- but it means THIS ENGINE
      * CANNOT DETECT A NARROW TABLE. The invariant lives in the container:
      * n_cells >= max(rows[]) + n_rows, built by hash_build.c and gated by
-     * spfy_vb_verify. See reveng/README_TECHNICAL.md, "the `hash` cell array
-     * has no bounds check". */
+     * spfy_vb_verify. See reveng/FORMATS.md, "No bounds check on the cell
+     * array". */
     if (idx >= h->n_cells) return SPFY_E_OOB;
 
     /* Verification key: cells_A[index] must equal uid_right (CORRECTED

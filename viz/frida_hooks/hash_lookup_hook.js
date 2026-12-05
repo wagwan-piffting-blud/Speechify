@@ -12,7 +12,7 @@
  *
  * What we already learned from this hook (preserved in code + docs):
  *   1. cells_A stores uid_right_owner (NOT uid_left); cmp [esi+eax*8],ebx
- *      with ebx = uid_right. README_TECHNICAL hash section corrected.
+ *      with ebx = uid_right. See reveng/FORMATS.md, `hash`.
  *   2. C hash loader at src/usel/hash.c -- 1735/1735 probes match
  *      bit-exact under spfy_hash_replay.
  *
@@ -32,7 +32,7 @@
  * which we use to fit / verify the build algorithm.
  *
  * Probe site (SWIttsUSel.dll, confirmed 2026-03-16; semantics CORRECTED
- * 2026-05-05 via this hook -- README_TECHNICAL had ebx and the cell key
+ * 2026-05-05 via this hook -- the old notes had ebx and the cell key
  * mis-annotated):
  *   0x8E8B7E6:  cmp [esi + eax*8], ebx   ; the perfect-hash probe
  *   0x8E8B7E9:  jne miss

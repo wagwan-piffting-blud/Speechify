@@ -884,8 +884,8 @@ def audit_voice(args, vname: str, exe: Path, mtime: str) -> dict:
     audio_bad: list = []
     if not args.no_audio:
         pairs = [(it["id"], it["text"]) for it in items]
-        # The engine reference is TRACKED in the repo, so this stage runs
-        # without the proprietary engine installed. Ours still renders fresh
+        # The engine reference for the repo's voices is tracked (Git LFS), so
+        # this stage runs without the proprietary engine installed. Ours still renders fresh
         # every time, in a cleaned environment - it is the thing under test.
         eng_dir = ac.engine_ref_dir(vname)
         our_dir = ac.SCRATCH / "ours" / vname

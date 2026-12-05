@@ -2,7 +2,7 @@
 
 en-US's fe_phoneme_blob.bin turned out to be a 553-entry table directory
 whose (ptr,size) pairs tile .data with 552/552 exact abutments
-(reveng/spfy4/17_fe_blob_cracked.md). This runs the same structural test
+(fe_blob_parse.py). This runs the same structural test
 against every SWIttsFe-*.dll we have.
 
 Record signature, 30-byte stride:

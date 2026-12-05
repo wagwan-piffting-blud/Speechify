@@ -1,5 +1,5 @@
 """Vendor traceback (diag tag 6215 lines in a log slice) vs spfy's picks (SPFY_UID_DUMP ndjson): first divergence.
-  python path_cmp.py VENDOR_LOG_SLICE SPFY.ndjson"""
+  python vendor_path_cmp.py VENDOR_LOG_SLICE SPFY.ndjson"""
 import json
 import re
 import sys

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# build_linux.sh - first Linux build of the spfy core.
+# build_linux.sh - the local Linux reference build of the spfy core.
 #
-# Mirrors build32.bat (the Windows mingw32 path). Linux gcc with
-# multilib support is required because the FE DLL we host is 32-bit
-# Windows PE - even on Linux the loader must run in a 32-bit address
-# space to map the PE sections.
+# Mirrors build32.bat (the Windows mingw32 path): i386 (-m32) with strict
+# x87 floating point, which needs gcc multilib. 32-bit is a choice for the
+# reference build, not a requirement: the vendor FE DLL runs in the
+# src/host_emu interpreter on any pointer size, and CI's linux-x86_64 leg
+# builds natively.
 #
 # Setup (Ubuntu/Debian):
 #   sudo apt install -y build-essential cmake ninja-build \
@@ -73,6 +74,4 @@ cmake --build "$BUILD_DIR"
 echo
 echo "built: $BUILD_DIR"
 echo "try:   $BUILD_DIR/src/cli/spfy_synth en-US/tom/tom.vin en-US/tom/tom8.vdb en-US/tom/tom.vcf \\"
-echo "         spfy/data/tom_hpclass.bin spfy/build/fe_symbol_table.json \\"
-echo "         spfy/data/fe_tables_a spfy/data/fe_tables \\"
 echo "         \"The quick brown fox jumps over the lazy dog.\" /tmp/_test.wav"

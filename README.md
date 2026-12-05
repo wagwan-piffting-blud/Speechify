@@ -2,7 +2,11 @@
 
 ## Regarding "spfy"
 
-See [SPFY_README.md](SPFY_README.md) for details on the Speechify re-implementation engine, written in C, named "spfy". Byte-exact by default with Speechify 3.0.5. It is also the engine used in the Speechify 4 reverse-engineering work, which is described in [SPEECHIFY_4_FINDINGS.md](SPEECHIFY_4_FINDINGS.md).
+See [SPFY_README.md](SPFY_README.md) for details on the Speechify re-implementation engine, written in C, named "spfy". Byte-exact by default with Speechify 3.0.5. It also has an opt-in Speechify 2 mode, which speaks with a learned model of the lost Speechify 2.1.5 selector ([SPFY_README.md, "Speechify 2 mode"](SPFY_README.md#speechify-2-mode); background in [SPEECHIFY_2_FINDINGS.md](SPEECHIFY_2_FINDINGS.md)). The older Speechify 4 mode is deprecated and kept for reference ([SPEECHIFY_4_FINDINGS.md](SPEECHIFY_4_FINDINGS.md)).
+
+To hear it without installing anything, try the web demo: <https://wagwan-piffting-blud.github.io/Speechify/>. It is the same engine compiled to WebAssembly.
+
+The original SpeechWorks documentation (User's Guide, language supplements, error and SSML schemas) is in [`doc/`](doc/doc-index.html).
 
 ---
 
@@ -27,27 +31,31 @@ See [SPFY_README.md](SPFY_README.md) for details on the Speechify re-implementat
 **What each build actually requires**:
 
 * **The two musl tarballs need nothing at all.** They are statically linked against musl, so there is no interpreter, no `libc.so`, and no version floor: they run on Alpine, on a `FROM scratch` container, and on glibc distros far older than anything CI could build on. If you are unsure which Linux download to take, or the glibc one refuses to start, take a musl build. They are byte-for-byte identical in output to the glibc builds - the reference-WAV check is run against each.
-* **The glibc Linux tarballs** need **glibc 2.34 or newer** as measured, with **2.36** as the guaranteed ceiling - so Debian 12 (bookworm), Raspberry Pi OS bookworm, Ubuntu 22.04 and newer, RHEL 9 and Fedora 35+ all run these as-is. All four targets build inside a `debian:bookworm` container, and CI reads the linked binary back and **fails the build** if anything references a symbol newer than 2.36, so this cannot quietly regress the next time a runner image is updated. Each build prints its own figure ("highest glibc symbol referenced").
+* **The glibc Linux tarballs** need **glibc 2.34 or newer** as measured, with **2.36** as the guaranteed ceiling - so Debian 12 (bookworm), Raspberry Pi OS bookworm, Ubuntu 22.04 and newer, RHEL 9 and Fedora 35+ all run these as-is. All four targets build inside a `debian:bookworm` container, and CI reads the linked binary back and **fails the build** if anything references a symbol newer than 2.36, so this cannot quietly regress the next time a runner image is updated. Each build prints its own figure ("highest glibc symbol referenced"). The desktop GUI in these tarballs also needs WebKitGTK from the system.
 * **macOS** builds declare **macOS 11.0 (Big Sur) or newer** on both arches, verified from the binary's Mach-O load commands. Big Sur covers Apple Silicon from day one and Intel Macs back to roughly 2013.
-* **Windows** requires **Windows 7 or newer**. The x64 installer refuses to run on 32-bit Windows; the x86 one runs on both.
-* The **unix tarballs are the command-line engine only** (`bin/spfy_synth` plus `bin/spfy_update`). SAPI is a Windows COM interface, so "Refresh SAPI Voices", Balabolka and Narrator are Windows-only - on Linux and macOS you drive `spfy_synth` directly, as in the example below.
+* **Windows**: the engine (`spfy_synth.exe`) and the SAPI voice run on **Windows 7 or newer**. The desktop GUI needs the Microsoft Edge WebView2 runtime, which the installer does not bundle and which is supported on **Windows 10 or newer**; on Windows 7 and 8.1, use SAPI or the command line. The x64 installer refuses to run on 32-bit Windows; the x86 one runs on both.
+* **What is in a tarball.** Every tarball has `bin/spfy_synth`, `bin/spfy_update`, the Tom voice (`en-US/tom/`, with his pitch marks), `SPFY_README.md` and the findings documents. The glibc Linux and macOS tarballs also carry the desktop GUI: `bin/spfy_gui` plus `install-desktop.sh` (adds it to your applications menu) on Linux, and `bin/spfy_gui` plus `Speechify.app` on macOS. The two musl tarballs have no GUI, because WebKitGTK cannot be linked statically. SAPI is a Windows COM interface, so "Refresh SAPI Voices", Balabolka and Narrator are Windows-only - on Linux and macOS you use the GUI or drive `spfy_synth` directly.
 
-**Just the engine, no installer.** Every release also carries `spfy_synth` on its own as a single file: `spfy_synth-<platform>-20xx.xx.xx` for each Linux and macOS platform in the table above (same platform names), `spfy_synth-macos-universal-20xx.xx.xx` which runs natively on both Apple Silicon and Intel Macs, and `spfy_synth-windows-x86-20xx.xx.xx.exe` for Windows, which runs on both 32- and 64-bit Windows. The front-end is built in, so the one file is the whole engine: fetch a voice with `spfy_synth --install-voice <name>` (see `--list-available`) and synthesize. There is no GUI and no SAPI registration. On Linux and macOS run `chmod +x` on it first. The macOS binaries are signed with a Developer ID and notarized by Apple, so a browser download runs without any quarantine workaround; the one catch is that the first launch must be online, because Gatekeeper checks the notarization with Apple at that point. Checksums are in `spfy_synth-SHA256SUMS-20xx.xx.xx.txt`.
+**Just the engine, no installer.** Every release also carries `spfy_synth` on its own as a single file: `spfy_synth-<platform>-20xx.xx.xx` for each Linux and macOS platform in the table above (same platform names), `spfy_synth-macos-universal-20xx.xx.xx` which runs natively on both Apple Silicon and Intel Macs, and `spfy_synth-windows-x86-20xx.xx.xx.exe` for Windows, which runs on both 32- and 64-bit Windows. The front-end is built in, so the one file is the whole engine: fetch a voice with `spfy_synth --install-voice <name>` (see `--list-available`) and synthesize. There is no GUI and no SAPI registration. On Linux and macOS run `chmod +x` on it first. The macOS `spfy_synth` binaries are signed with a Developer ID and notarized by Apple, so a browser download runs without any quarantine workaround; the one catch is that the first launch must be online, because Gatekeeper checks the notarization with Apple at that point. The macOS GUI (`spfy_gui` and `Speechify.app` in the tarballs) is **not** signed yet, so Gatekeeper blocks it after a browser download until you allow it (right-click > Open, or System Settings > Privacy & Security). Checksums are in `spfy_synth-SHA256SUMS-20xx.xx.xx.txt`.
 
-3. Download any voices you want to use. The voices can be downloaded individually, or in packs per FE language [at this page](https://github.com/wagwan-piffting-blud/Speechify/releases/tag/voices).
-4. Unpack the voices to your Speechify Documents folder (usually `C:\Users\{your_username}\Documents\Speechify\{lang_code}\{voice_name}`). On Linux or macOS, unpack to your home directory or wherever you want, and set the `SPFY_VOICE_DIR` environment variable to point to the folder containing the voices.
+3. Get voices. Tom is already included in both installers and in every tarball, so spfy speaks straight away. For other voices, run `spfy_synth --install-voice <name>` (`spfy_synth --list-available` shows what there is), or use the GUI's **Get voices...** button. Both download, check and unpack the voice into `Documents/Speechify/<lang>/<voice>/` in your home folder (`C:\Users\{your_username}\Documents\Speechify\` on Windows). You can also download the zips by hand from [the `voices` release](https://github.com/wagwan-piffting-blud/Speechify/releases/tag/voices), one per voice or one per language. Each zip already contains the `<lang>/<voice>/` folders, so unzip it straight into `Documents\Speechify\`.
+4. That folder is searched automatically, so there is nothing to configure. To keep voices somewhere else, set the `SPFY_VOICE_DIR` environment variable to the folder that holds the language folders (`en-US/`, `es-MX/`, ...), not to a voice folder. The full search order is in [SPFY_README.md](SPFY_README.md#voice-search-order).
 
 For Windows users ONLY:
 
-5. Run "Refresh SAPI voices" from the Start Menu to make the voices available in SAPI and Balabolka.
-6. Run your SAPI client of choice (Balabolka, TTSApp, etc.) and select the voice you want to use. You can also use the `spfy_synth.exe` command-line tool to synthesize audio directly from spfy. NOTE: If you use spfy_synth.exe, you MUST use it from OUTSIDE the Program Files folder, as it will not work from inside that folder due to Windows permission restrictions. Specify the full path to it from the command line running from another folder (i.e. your Desktop, Documents, etc.), like so (note the quotes around the path to the executable and all other arguments, this is because of the space in "Program Files" and to ensure everything is passed correctly to the executable):
+5. If you added voices by hand, run "Refresh SAPI Voices" from the Start Menu to make them available in SAPI and Balabolka. ("Open Voices Folder" in the same Start Menu group opens `Documents\Speechify`.)
+6. Run your SAPI client of choice (Balabolka, TTSApp, Narrator, etc.) and select the voice you want to use, or start **Speechify** (the GUI) from the Start Menu. You can also use the `spfy_synth.exe` command-line tool to synthesize audio directly. The installer puts it in `C:\Program Files\Speechify\`. Run it from a folder you can write to, or give the output WAV a full path: Windows does not let a normal user write files into Program Files, so `out.wav` relative to that folder would fail. Quote the path to the executable because of the space in "Program Files":
 
 ```sh
 cd C:\Users\{your_username}\Desktop
-"C:\Program Files\Speechify\bin\spfy_synth.exe" "tom" "Hello, world!" "hello_world.wav"
+"C:\Program Files\Speechify\spfy_synth.exe" tom "Hello, world!" hello_world.wav
 ```
 
-Other platforms (Linux, macOS) do not have this restriction, so you can run `spfy_synth` from anywhere, so long as you point it to the correct voice directory (either via `SPFY_VOICE_DIR` or by specifying the full paths to the voice file triplet in the order vin, vdb, vcf).
+On Linux and macOS, run `spfy_synth` from anywhere. It finds voices on its own (see step 4), or you can name the voice file triplet in the order vin, vdb, vcf.
+
+**Building from source.** See [SPFY_README.md, "Quickstart"](SPFY_README.md#quickstart). A clone needs [Git LFS](https://git-lfs.com/): the 16 kHz voice banks, the Speechify 2 mode models (`*.s215`), the bandwidth-extension checkpoints and the parity gate's reference WAVs are LFS objects, and without LFS they are small pointer files.
+
+**Python scripts.** `requirements.txt` lists what the Python scripts at the repo root and in `bin/` need (very little). `viz/` and `reveng/spfy4/tools/` have their own requirements files.
 
 ---
 
@@ -57,14 +65,21 @@ Other platforms (Linux, macOS) do not have this restriction, so you can run `spf
 
 **Note: The Speechify server (`bin/Speechify.exe`) MUST be running before using this tool. If it is not, it will fail.**
 
+The server loads one voice at startup, from `config/SWIttsConfig.xml`. How to switch voices, and how to register SpeechWorks' own SAPI DLL with `BalRegisterVoice.bat`, is in [en-US/README.md, "Using a voice with the original Speechify 3.0.5"](en-US/README.md#using-a-voice-with-the-original-speechify-305).
+
+**On Linux** the vendor tools run under wine through two wrappers in `bin/`: `bin/Speechify` starts the server, and `bin/spfy_dumpwav` runs the client (Linux paths work as-is). `python3 bin/server_ctl.py use <voice>` rewrites the config and restarts the server on that voice; `status`, `start` and `stop` do what they say. `bin/spfy_watchdog.py` restarts the server whenever it exits, for unattended use.
+
+The server in this repo is patched to synthesize faster than real time; see [bin/SPEED_FIX.md](bin/SPEED_FIX.md). `bin/build_dumpwav.sh` (Linux, mingw) and `bin/build_dumpwav.bat` (Windows, MSVC) rebuild `spfy_dumpwav.exe` from `bin/spfy_dumpwav.c`.
+
 ### Basic Synthesis, using the current voice configured in `config\SWIttsConfig.xml`
 
 ```sh
 spfy_dumpwav.exe "Hello, world!" output.wav
 spfy_dumpwav.exe --16k "Hello, world!" output_16k.wav
+spfy_dumpwav.exe -f bulletin.txt output.wav
 ```
 
-The default output is 8kHz 16-bit PCM WAV. Use `--16k` for 16kHz output.
+The default output is 8kHz 16-bit PCM WAV. Use `--16k` for 16kHz output. `-f` reads the text from a file (no length limit); the one remaining argument is then the output WAV.
 
 ### Phoneme Timing Output
 
@@ -98,6 +113,14 @@ SPR codes are case-sensitive single characters. You can also mix text and inline
 ```sh
 spfy_dumpwav.exe "I went to \![.1pa.0tx.0wa.0tu.0mi] county." output.wav
 ```
+
+### Substitution dictionary
+
+```sh
+spfy_dumpwav.exe --dictionary vip_dicta.txt -f bulletin.txt output.wav
+```
+
+`--dictionary` (or `--dict`) applies a word and phrase substitution list (replacement text or SPR) before the text is sent. `vip_dicta.txt` at the repo root is the National Weather Service's June 2002 Speechify dictionary, one such list.
 
 ### Text-to-Phoneme (G2P)
 
@@ -140,10 +163,15 @@ WARNING: `--g2p` is **not** offline. The grapheme-to-phoneme tables live in the 
 
 | Flag | Description |
 |------|-------------|
+| `-f`, `--file FILE` | Read the text from a file; the remaining argument is the output WAV |
 | `--phonemes` | Write `.phn` phoneme timing file alongside WAV |
 | `--pron "..."` | Synthesize from SPR phoneme string (no text needed) |
 | `--g2p` | Print phoneme sequence for text (no audio output) |
 | `--16k` | Use 16kHz output (default: 8kHz) |
+| `--dictionary FILE`, `--dict FILE` | Apply a substitution dictionary before synthesis |
+| `--batch DIR` | Read `<id>` TAB `<text>` lines from stdin, write `DIR/<id>.wav` for each and print `DONE <id>`; each line gets a fresh port |
+| `--batch-shared-port` | With `--batch`, keep one port for every line |
+| `--graceful-term` | Call `SWIttsTerm()` and exit normally (slow: about 4.6 s of client teardown); by default the tool skips it, see [bin/SPEED_FIX.md](bin/SPEED_FIX.md) |
 | `--rawdump` | Dump raw callback bytes to stderr (diagnostic) |
 | `--bal2spr "..."` | Convert Balabolka phonemes to SPR format - **offline** |
 | `--spr2bal "..."` | Convert SPR phonemes to Balabolka format - **offline** |
@@ -152,9 +180,9 @@ WARNING: `--g2p` is **not** offline. The grapheme-to-phoneme tables live in the 
 
 ---
 
-## Note on "CRS Mara"
+## Note on the project-built voices
 
-"CRS Mara" (and "CRS Tom") are fully custom voices created by me using Claude Code and uses the Speechify TTS engine, which has been fully reverse-engineered (see the `reveng/` folder). They are not official SpeechWorks voices, but they are included in this Speechify 3.0 package. The voices are based on the original "Mara" voice that was available in older versions of Speechify that are now presumed lost media, but they have been generated to work with this version of the Speechify TTS engine. If you know where the True Mara voice is located (usually on Microsoft Speech Server 2004 Beta 1/2), please [contact me](https://wagspuzzle.space/mara) as I would love to add it to this package and not use CRS Mara at all. Same with Craig/AI Craig.
+CrysMara, TomNOAA and MikeCraig are voices built by this project, not by SpeechWorks. They run on the Speechify 3.0.5 engine (and on spfy), but they are not official SpeechWorks voices. CrysMara is based on the original "Mara" voice, which was available in older versions of Speechify that are now presumed lost media. If you know where the true Mara voice is located (usually on Microsoft Speech Server 2004 Beta 1/2), please [contact me](https://wagspuzzle.space/mara) as I would love to add it to this package. The same goes for Craig. The earlier attempts, CRS Mara, CRS Tom and AI Craig, are retired; details for every voice are in [en-US/README.md](en-US/README.md).
 
 ## Credits
 

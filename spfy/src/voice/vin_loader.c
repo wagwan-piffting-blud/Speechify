@@ -10,8 +10,8 @@
  * pre-parsed so the (n_rows, n_cells) header is exposed via
  * spfy_voice_hash_n_rows / spfy_voice_hash_n_cells.
  *
- * See reveng/README_TECHNICAL.md sections 'DLL Analysis: SWIttsEngineUtil.dll'
- * and 'hash' for byte-level layout. */
+ * See reveng/FORMATS.md sections 'RIFF container' and 'hash' for byte-level
+ * layout. */
 
 #include "voice.h"
 

@@ -6,7 +6,9 @@
 
 - **Add AP-BWE reproducibility notes/checkpoints.** The repository has been updated to include notes and checkpoints for the AP-BWE process, which is used to generate the 16 kHz upscaled audio from the 8 kHz voices. These notes and checkpoints are intended to provide more context and information for those interested in the inner workings of the AP-BWE process, and to help ensure that the process can be replicated and reproduced by others. Please see the [AP-BWE repository](https://github.com/yxlu-0102/AP-BWE) and the [tombwe README](reveng/voice_cloning/tombwe/README.md) for more information on the AP-BWE process and how to use the notes/code and checkpoints.
 
-- **Update the spfy GUI to include 16 kHz/Speechify 2 mode support.** The spfy GUI has been updated to include support for the new 16 kHz voices and Speechify 2 mode, which allows users to synthesize speech using the new model versions for TomNOAA and CrysMara. The GUI now includes options for selecting the voice, model version, and output format. Please see the [GUI README.md](spfy/gui/README.md) for more information on how to use the GUI and its features.
+- **Update the spfy GUI to include 16 kHz/Speechify 2 mode support.** The spfy GUI has been updated to include support for the new 16 kHz voices and Speechify 2 mode, which allows users to synthesize speech using the new model versions for TomNOAA and CrysMara. Please see the [GUI README.md](spfy/gui/README.md) for more information on how to use the GUI and its features.
+
+- **Codebase cleanup/sweep.** The codebase has been updated to remove any remaining references to old, unused code and procedures/processes. Additionally, the codebase has been cleaned up and refactored to improve readability and maintainability. This includes removing any unused code, updating comments, and improving variable names and function signatures where appropriate.
 
 ## 2026-12-01
 
@@ -26,7 +28,7 @@
 
   - **AI Craig** - Replaced with MikeCraig, which uses Craig as a base. No model for this voice as there is not enough data to make one with.
 
-- **Update macOS runner to macOS 15.** The macOS runner has been updated to use macOS 15 as the minimum supported version, which is the same as the minimum supported version for the macOS build of spfy. This change was made to ensure that the macOS build of spfy can run on all supported versions of macOS, and to avoid any potential issues with running on older versions of macOS.
+- **Update macOS runner to macOS 15.** The macOS runner has been updated to use macOS 15 for the CI runner, which is different from the minimum supported version for the macOS build of spfy (spfy supports macOS 11 and above). This change was made to ensure that the macOS build of spfy can continue to run on GitHub Actions.
 
 - **Update more CI stuff.**
 
@@ -34,7 +36,7 @@
 
 ---
 
-## 2026-10-26
+## 2026-10-23
 
 - **SAPI markup no longer splits a sentence in two.** With SAPI parsing the XML, every tag that changes the voice state (volume, emphasis, spelling) hands the engine a separate piece of text, and the SAPI DLLs spoke each piece as its own sentence. `<volume level="0">A...</volume>The National Weather Service in Paducah has issued a` came out with "The National Weather Service" starting over as a new sentence, where the original Speechify reads it as one. Both SAPI DLLs now speak consecutive pieces as one utterance, carrying the volume changes inline, and SAPI word events still point at the right characters. Rate and pitch changes, `<silence>`, `<bookmark>` and `<pron>` still start a new piece. `SPFY_SAPI_NO_MERGE=1` restores the old behavior. Thanks to GitHub user @InternOfCEOs for reporting this issue.
 
@@ -58,7 +60,7 @@
 
 - **Fix some small bugs related to pauses and rate tags.** The `\!p` pause tag was not being applied correctly in some cases, leading to incorrect timing in the synthesized speech. This has been fixed, and the `\!p` tag now works as expected. Additionally, the `\!r` rate tags were not being applied correctly in some cases, leading to incorrect speech speed. This has also been fixed, and the `\!r` tags now work as expected.
 
-- **The "I am speed" commit, part 1.** The spfy engine now runs faster than ever before, with significant optimizations to the CPU core and memory model. There is now a full static recompilation of the frontend in C (what transforms the text into something Speechify can understand and pick units for), which allows for faster execution of the core spfy engine. The static recompilation is implemented in `cpu.c` and `cpu_ops.h`, and spread across `spfy/src/host_emu/recomp/recomp_gen_N.c`, and allows for the frontend (IBM/ECI Delta, Susan Hertz) to be compiled into the main spfy code so that it can be executed directly, rather than being interpreted at runtime/emulated. This results in significant speed improvements, especially for math-heavy MSVC code.
+- **The "I am speed" commit, part 1.** The spfy engine now runs faster than ever before, with significant optimizations to the CPU core and memory model. There is now a full static recompilation of the frontend in C (what transforms the text into something Speechify can understand and pick units for), which allows for faster execution of the core spfy engine. The static recompilation is implemented in `cpu.c` and `cpu_ops.h`, and spread across `recomp_gen_{000-007}.c` and `recomp_big_000.c`, and allows for the frontend (IBM/ECI Delta, Susan Hertz) to be compiled into the main spfy code so that it can be executed directly, rather than being interpreted at runtime/emulated. This results in significant speed improvements, especially for math-heavy MSVC code.
 
 - **The "I am speed" commit, part 2.** Addendum to the above commit to make some more optimizations and fixes to the spfy engine.
 
@@ -96,7 +98,7 @@
 
   - **The SAPI voice never checks for updates itself.** It runs in-process inside Narrator and Balabolka, so on the first `Speak` it stats one small file and, at most once per process, starts a detached helper. No network call, no hashing and no window ever happens on a screen reader's thread, and the result arrives as a tray balloon that takes no focus. Verified: rendering "The quick brown fox jumps over the lazy dog." through Tom with the check firing is byte-identical to rendering it with the check disabled, and both match the CI reference hash.
 
-- **Voices are now published as release assets**, one zip per voice plus one per language, on the rolling `voices` tag. Per voice rather than per language because a rebuilt CRS Tom is then a 107 MB download instead of the 413 MB the whole en-US bundle costs. Every zip already contains the `<lang>\<voice>\` folders, so unzipping it into `%USERPROFILE%\Documents\Speechify\` puts each file exactly where the SAPI scan looks. See [installer/updates/README.md](installer/updates/README.md).
+- **Voices are now published as release assets**, one zip per voice plus one per language, on the rolling `voices` tag. Per voice rather than per language because a rebuilt CRS Tom is then a 107 MB download instead of the 413 MB the whole en-US bundle costs. Every zip already contains the `<lang>\<voice>\` folders, so unzipping it into `%USERPROFILE%\Documents\Speechify\` puts each file exactly where the SAPI scan looks.
 
 - **Paulina is downloadable again without git-lfs.** Her 264 MB VDB is over GitHub's per-file push limit, which is why `es-MX/paulina/` is not in the repo - but that limit applies to files pushed *into* a repository, not to release assets, which are not git objects. Her zip is packed on a machine that has the files and published like any other; `installer/updates/external_voices.json` (1.7 KB of hashes, committed) is what lets CI carry the entry forward without repacking her. A language bundle that would be incomplete without her is not rebuilt at all, and the publish fails outright if any manifest URL names an asset nobody uploaded.
 

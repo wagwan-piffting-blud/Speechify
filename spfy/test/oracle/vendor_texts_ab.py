@@ -1,5 +1,5 @@
 """Vendor (running server) vs spfy under several SPFY_* arms for a list of texts, plain mode.
-  python texts_env_ab.py VOICE_DIR "label=K=V,..." [...] -- "TEXT" ["TEXT" ...]"""
+  python vendor_texts_ab.py VOICE_DIR "label=K=V,..." [...] -- "TEXT" ["TEXT" ...]"""
 import os
 import subprocess
 import sys

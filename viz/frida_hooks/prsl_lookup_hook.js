@@ -12,7 +12,7 @@
  *      ordering (bigram? unigram? hash-bucket?) is undocumented. Trigger
  *      misses deliberately and observe.
  *
- * Anchor (SWIttsUSel.dll, confirmed via reveng/DLL_ANALYSIS.md):
+ * Anchor (SWIttsUSel.dll, from the old DLL notes; see reveng/ENGINE.md "Candidates"):
  *   0x8E89A70   PRSL lookup -- returns candidate UIDs for a triphone key.
  *
  * Calling convention is presumed __thiscall (typical MSVC C++ method):

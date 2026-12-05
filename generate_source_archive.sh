@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# SOURCE backup of the repo as one .tar.gz (what generate_source_archive.bat did): spfy, reveng, installer, .github,
-# viz, config, demos, doc, SpeechWorks, bin, the irreplaceable Tom inputs, top-level files and .git; generated output
-# excluded. Self-verifies by reading the archive back and checking sentinels; a failed run deletes its archive.
+# SOURCE backup of the repo as one .tar.gz (what generate_source_archive.bat did): spfy, reveng (tombwe included),
+# installer, .github, viz, config, demos, doc, SpeechWorks, bin, the irreplaceable Tom inputs, top-level files and .git.
+# The file list comes from git (tracked files plus new files that are not ignored), so ignored data such as
+# reveng/spfy4/data, build output and the maintainer-local traces_master* answer keys never get in. Voice folders
+# other than Tom's are not part of the source backup. Self-verifies by reading the archive back and checking
+# sentinels; a failed run deletes its archive.
 #   ./generate_source_archive.sh [BASE] [nogit]      (default BASE: ~/Speechify_source_<date>_<uuid>)
 #   ./generate_source_archive.sh nogit
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
+command -v git >/dev/null || { echo "ERROR: git is required (the file list comes from git ls-files)" >&2; exit 1; }
 LEVEL=6
 if command -v crabz >/dev/null; then
     GZ=(crabz -o -)
@@ -35,6 +39,7 @@ TMPD="$(mktemp -d)"
 LISTFILE="$TMPD/files.txt"
 TARERR="$TMPD/tarerr.txt"
 VERIFYLIST="$TMPD/verify.txt"
+DIRS=(spfy reveng installer .github viz config demos doc SpeechWorks bin)
 TOM=(en-US/tom/tom.vin en-US/tom/tom.vcf en-US/tom/tom8.vdb en-US/tom/tom8.pmindex en-US/tom/tom8.pmdata)
 
 fail() {
@@ -55,30 +60,24 @@ if (( WITH_GIT )); then echo "    git history: included"; else echo "    git his
 echo
 for f in "${TOM[@]}"; do [[ -e "$f" ]] || echo "WARNING: irreplaceable input missing on disk: $f"; done
 {
-    for d in spfy reveng installer .github viz config demos doc SpeechWorks bin; do [[ -d "$d" ]] && echo "$d"; done
-    for f in "${TOM[@]}"; do [[ -e "$f" ]] && echo "$f"; done
-    for f in en-US/tom/*.xml; do [[ -e "$f" ]] && echo "$f"; done
-    for f in *.md *.bat *.sh *.py *.txt *.json *.png; do [[ -e "$f" ]] && echo "$f"; done
-    [[ -e LICENSE ]] && echo LICENSE
-    [[ -e SpeechifyUsersGuide.pdf ]] && echo SpeechifyUsersGuide.pdf
-    (( WITH_GIT )) && echo .git
-} > "$LISTFILE"
+    # ':(glob)*' is the top-level files only. Paths deleted on disk but still in the index are skipped.
+    git ls-files -z --cached --others --exclude-standard -- \
+        "${DIRS[@]}" "${TOM[@]}" 'en-US/tom/*.xml' ':(glob)*' |
+        sort -zu |
+        while IFS= read -r -d '' f; do
+            [[ -f "$f" || -L "$f" ]] && printf '%s\0' "$f"
+        done
+    (( WITH_GIT )) && printf '%s\0' .git
+} > "$LISTFILE" || fail "git ls-files failed"
+[[ -s "$LISTFILE" ]] || fail "git ls-files returned no files"
 rm -f "$ARCHIVE"
-tar -cf - \
-    --exclude spfy/wasm/dist --exclude spfy/wasm/build \
-    --exclude spfy/test/oracle/traces \
-    --exclude 'spfy/test/oracle/traces_master_*' \
-    --exclude reveng/voice_cloning \
-    --exclude viz/static --exclude installer/dist \
-    --exclude node_modules --exclude __pycache__ \
-    --exclude '*.pyc' --exclude '*.zip' --exclude '*.7z' --exclude '*.tar.gz' \
-    -T "$LISTFILE" 2> "$TARERR" | "${GZ[@]}" > "$ARCHIVE"
+tar -cf - --null -T "$LISTFILE" 2> "$TARERR" | "${GZ[@]}" > "$ARCHIVE"
 st=("${PIPESTATUS[@]}")
 (( st[1] == 0 )) || fail "compression failed (${GZ[0]} exit ${st[1]})"
 [[ -s "$TARERR" ]] && fail "tar reported problems while reading the tree:"
 echo "Verifying: reading the archive back ..."
 tar -tzf "$ARCHIVE" > "$VERIFYLIST" 2> "$TARERR" || fail "self-verify could not read the archive back:"
-for s in spfy_synth.c tom8.pmdata tom8.vdb; do
+for s in spfy_synth.c tom8.pmdata tom8.vdb voice_cloning/tombwe/; do
     grep -qiF "$s" "$VERIFYLIST" || fail "self-verify FAILED -- sentinel $s is missing from the archive"
 done
 if (( WITH_GIT )); then

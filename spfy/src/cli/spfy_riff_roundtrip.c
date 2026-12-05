@@ -4,7 +4,7 @@
  * through src/common/riff_write, and diffs the result against the original.
  *
  * This is the acceptance test for the writer contract recovered from
- * SWIttsEngineUtil.dll (reveng/DLL_ANALYSIS.md section 9). Any divergence
+ * SWIttsEngineUtil.dll (reveng/FORMATS.md, "Write contract"). Any divergence
  * means the contract is wrong, and it is far cheaper to learn that here than
  * after a builder is written on top of it.
  *

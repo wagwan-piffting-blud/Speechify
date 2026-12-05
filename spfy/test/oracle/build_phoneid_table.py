@@ -3,8 +3,8 @@
 The hosted-FE 'ctx mismatch' bug (1782 mismatches in master_compare.py audit)
 has a single root cause: Tom's VCF phoneset (used by spfy_phoneset_lookup
 in fe_parse.c) doesn't match the engine's internal ARPAbet -> phone-id
-mapping. RESUME.md proposed two fix paths; this script implements Path B
-(empirical) using offline data we already have.
+mapping. Of the two possible fixes (derive the mapping from the engine, or
+measure it), this script does the second, using offline data we already have.
 
 Method
 ------

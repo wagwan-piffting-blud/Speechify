@@ -529,7 +529,7 @@ class BatchSynth:
     """Keep ONE spfy_dumpwav.exe alive and feed it utterances lock-step.
 
     Spawning a process per phrase costs ~4.7 s of SWIttsTerm/DLL-detach
-    teardown for ~90 ms of actual synthesis (see reveng/SPEED_FIX.md,
+    teardown for ~90 ms of actual synthesis (see bin/SPEED_FIX.md,
     "Teardown, not IPC"). Batch mode amortizes that to ~34 ms per phrase.
 
     Lock-step matters for capture: we write one line, block until the

@@ -1079,10 +1079,10 @@ class Voice:
                     # .s2m-enable is a bare dot-file, which has no suffix of its own
                     ext = p.suffix.lower() or p.name.lower()
                     d["what"] = {".vin": "unit index", ".vcf": "voice config (selector weights, cost matrices)", ".pmindex": "pitch marks, per-unit index (spfy)",
-                                 ".pmdata": "pitch marks, periods (spfy)", ".s2m": "2.x unit pins (spfy)", ".s2r": "Speechify 2 mode phrase rules (spfy)",
+                                 ".pmdata": "pitch marks, periods (spfy)", ".s2m": "2.x unit pins (retired)", ".s2r": "Speechify 2 mode phrase rules (spfy)",
                                  ".s215": "Speechify 2 mode: the voice's learned 2.1.5 selector model (spfy)",
                                  ".s2m-enable": "Speechify 2 mode on by default for this voice (spfy; contents ignored)",
-                                 ".apat": "accent patterns (spfy)", ".xml": "engine config", ".json": "voice manifest", ".ftab": "final-word table (spfy)",
+                                 ".apat": "audio patches (retired Speechify 2 table)", ".xml": "engine config", ".json": "voice manifest", ".ftab": "final-word table (spfy)",
                                  ".utab": "unit table overrides (spfy)"}.get(ext, "")
                 out.append(d)
         return out

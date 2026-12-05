@@ -115,12 +115,13 @@ To give a deployed visualizer a new engine without touching anyone's build, buil
 directory and copy it into `bin/`:
 
 ```bash
-BUILD_DIR=/home/wags/ctmp/spfy_build_viztrace spfy/build_linux.sh configure
-cmake --build /home/wags/ctmp/spfy_build_viztrace --target spfy_synth_trace
+BUILD_DIR=/tmp/spfy_build_viztrace spfy/build_linux.sh configure
+cmake --build /tmp/spfy_build_viztrace --target spfy_synth_trace
 ```
 
-The Linux build is 32-bit (i386, because of the hosted front end), so the machine running it needs the i386 C
-library (`libc6:i386`).
+`spfy/build_linux.sh` builds 32-bit (i386), the local x87 reference configuration, so the machine running that
+binary needs the i386 C library (`libc6:i386`). The hosted front end itself runs on any pointer size; a native
+64-bit build works too.
 
 ### 16 kHz and Speechify 2 mode
 
@@ -163,7 +164,9 @@ Both tracer tabs have the two options the desktop GUI has (`spfy/gui/web/index.j
 
 ## API
 
-All routes take `?voice=<lang>/<name>` (a bare name also works). Everything is read-only.
+All routes take `?voice=<lang>/<name>` (a bare name also works). Everything is read-only; the one `POST`,
+`/api/voices/select`, only checks that the voice exists (spfy takes the voice per run), and
+`/api/voices/current` returns the default voice.
 
 | Route | Returns |
 |---|---|
@@ -217,12 +220,14 @@ trace id from one agent opens in another's server. Lists are cut to a page and s
 
 ```text
 viz/
+├── __init__.py
 ├── app.py               Flask app: every route, engine lookup, trace reshaping
 ├── run_viz.py           entry point
 ├── spfy_mcp.py          the MCP server (tracer and voice files as tools)
 ├── check_mcp.py         drives spfy_mcp.py over stdio and checks every tool
 ├── requirements.txt     flask, numpy
 ├── parsers/
+│   ├── __init__.py
 │   └── voice.py         the one reader: VIN chunks, unit records by version, VDB (u-law, PCM16, SPZ1/SPZ2), VCF, pitch marks
 ├── check_voices.py      loads every voice and prints what it finds
 ├── check_api.py         calls every read-only route for several voices, 16 kHz banks included
@@ -232,8 +237,10 @@ viz/
 └── static/
     ├── index.html
     ├── css/main.css
+    ├── fonts/            recursive-latin.woff2 and its licence, OFL.txt
     └── js/
         ├── app.js            tabs, fetch helpers, voice selector, jump box, audio manager, sortable tables
+        ├── audio-player.js   audio playback
         ├── vin-explorer.js   chunk viewers and the unit page
         ├── vdb-explorer.js   recording list and detail
         ├── waveform.js       canvas drawing: units, cuts, spans, pitch marks, cursor
@@ -245,7 +252,8 @@ viz/
 
 No build step: edit a file under `static/` and reload. `static/` is served with caching off.
 
-`waveform.js` is caught by the repo's `wav*` ignore rule unless `.gitignore` carries an exception for it.
+`waveform.js` matches the repo's `wav*` ignore rule; `.gitignore` carries an exception for it, so keep that line
+if the rule changes.
 
 ## Checking a change
 

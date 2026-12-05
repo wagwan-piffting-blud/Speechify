@@ -25,8 +25,8 @@ CONSISTENCY of phase from cycle to cycle, which peak picking gives cheaply.
   python gen_pitchmarks_real.py <voice.vin> <voice8.vdb> <out_dir>
          [--stem tom8] [--workers 20] [--limit N]
 
-Format is identical to gen_pitchmarks.py; see reveng/DLL_ANALYSIS.md
-"pmindex / pmdata ON-DISK FORMAT".
+Format is identical to gen_pitchmarks.py; see reveng/FORMATS.md
+"pmindex and pmdata".
 """
 from __future__ import annotations
 

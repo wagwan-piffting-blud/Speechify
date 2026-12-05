@@ -77,7 +77,7 @@ def voice_dir(name):
 
 
 # Documentation only. Nothing below gates anything and a name missing from it
-# is not an error; the full account of each arm is in reveng/spfy4/RESUME.md.
+# is not an error.
 NOTES = {
     "jill": "vendor",
     "tom": "vendor",

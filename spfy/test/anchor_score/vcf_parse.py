@@ -1,7 +1,6 @@
 """Decrypt VCF (nibble cipher) + parse XML to extract proscost matrices.
 
-Cipher table from reveng/vcf_edit.py (DO NOT import that file - it
-kills the engine on load).
+Cipher table as documented in reveng/FORMATS.md, "Cipher".
 """
 import re
 from xml.etree import ElementTree as ET

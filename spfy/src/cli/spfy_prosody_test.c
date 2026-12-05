@@ -1,4 +1,4 @@
-/* Gate test for the prosody stage (see reveng/spfy4/PLAN_PROSODY_STAGE.md). */
+/* Gate test for the optional prosody stage (Speechify 4 mode). */
 
 #include "../prosody/pmarks.h"
 #include "../prosody/psola_unit.h"

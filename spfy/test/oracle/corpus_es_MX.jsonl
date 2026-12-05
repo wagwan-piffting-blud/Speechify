@@ -1,0 +1,100 @@
+{"id": "es_001", "mode": "text", "text": "Hola, buenos días a todos.", "tags": ["greeting", "diphthong"]}
+{"id": "es_002", "mode": "text", "text": "El niño pequeño comió una manzana.", "tags": ["enye"]}
+{"id": "es_003", "mode": "text", "text": "México tiene una historia muy rica.", "tags": ["jota_x"]}
+{"id": "es_004", "mode": "text", "text": "El perro corre rápido por el parque.", "tags": ["trill_rr"]}
+{"id": "es_005", "mode": "text", "text": "Muchas gracias por su ayuda.", "tags": ["ch", "yeismo"]}
+{"id": "es_006", "mode": "text", "text": "La llave está en el cajón derecho.", "tags": ["ll", "jota"]}
+{"id": "es_007", "mode": "text", "text": "Mi hermano trabaja en la ciudad.", "tags": ["silent_h", "jota"]}
+{"id": "es_008", "mode": "text", "text": "¿Cuántos años tienes?", "tags": ["question", "enye"]}
+{"id": "es_009", "mode": "text", "text": "El señor García llegó temprano.", "tags": ["enye", "ll", "accent"]}
+{"id": "es_010", "mode": "text", "text": "Necesito comprar leche y pan.", "tags": ["ch", "seseo"]}
+{"id": "es_011", "mode": "text", "text": "La chica jugaba con su gato.", "tags": ["ch", "jota"]}
+{"id": "es_012", "mode": "text", "text": "Ayer llovió toda la tarde.", "tags": ["ll", "yeismo"]}
+{"id": "es_013", "mode": "text", "text": "El libro azul cuesta cincuenta pesos.", "tags": ["seseo", "diphthong"]}
+{"id": "es_014", "mode": "text", "text": "Vamos a viajar el próximo jueves.", "tags": ["jota", "x"]}
+{"id": "es_015", "mode": "text", "text": "La guitarra suena muy bien.", "tags": ["trill_rr", "gu"]}
+{"id": "es_016", "mode": "text", "text": "Ese camino es bastante estrecho.", "tags": ["ch", "cluster"]}
+{"id": "es_017", "mode": "text", "text": "Prefiero el café sin azúcar.", "tags": ["accent", "seseo"]}
+{"id": "es_018", "mode": "text", "text": "Los estudiantes escriben sus exámenes.", "tags": ["x", "cluster"]}
+{"id": "es_019", "mode": "text", "text": "Hace mucho frío en invierno.", "tags": ["ch", "silent_h"]}
+{"id": "es_020", "mode": "text", "text": "Espero que tengas un buen día muy tranquilo.", "tags": ["longer", "diphthong"]}
+{"id": "es_021", "text": "Mi mamá prepara la comida en la cocina.", "mode": "text"}
+{"id": "es_022", "text": "El tren llega a la estación a las ocho.", "mode": "text"}
+{"id": "es_023", "text": "Los árboles del bosque son muy altos.", "mode": "text"}
+{"id": "es_024", "text": "Ella canta una canción muy bonita.", "mode": "text"}
+{"id": "es_025", "text": "Nosotros vivimos cerca de la playa.", "mode": "text"}
+{"id": "es_026", "text": "El médico revisó al paciente con cuidado.", "mode": "text"}
+{"id": "es_027", "text": "La maestra enseña matemáticas a los niños.", "mode": "text"}
+{"id": "es_028", "text": "Compré unas flores para mi abuela.", "mode": "text"}
+{"id": "es_029", "text": "El sol brilla con fuerza en el desierto.", "mode": "text"}
+{"id": "es_030", "text": "Mañana tenemos una reunión importante.", "mode": "text"}
+{"id": "es_031", "text": "El gato duerme sobre la silla vieja.", "mode": "text"}
+{"id": "es_032", "text": "Bebimos agua fresca después de correr.", "mode": "text"}
+{"id": "es_033", "text": "La película empieza a las nueve de la noche.", "mode": "text"}
+{"id": "es_034", "text": "Mi padre lee el periódico cada mañana.", "mode": "text"}
+{"id": "es_035", "text": "Las montañas están cubiertas de nieve.", "mode": "text"}
+{"id": "es_036", "text": "El cocinero preparó un platillo delicioso.", "mode": "text"}
+{"id": "es_037", "text": "Vamos al mercado a comprar frutas y verduras.", "mode": "text"}
+{"id": "es_038", "text": "El río pasa junto a nuestra casa.", "mode": "text"}
+{"id": "es_039", "text": "Los jugadores ganaron el partido anoche.", "mode": "text"}
+{"id": "es_040", "text": "Escribí una carta larga a mi amigo.", "mode": "text"}
+{"id": "es_041", "text": "La ciudad tiene muchos edificios modernos.", "mode": "text"}
+{"id": "es_042", "text": "El bebé llora porque tiene hambre.", "mode": "text"}
+{"id": "es_043", "text": "Caminamos por el parque durante una hora.", "mode": "text"}
+{"id": "es_044", "text": "La tienda cierra a las seis de la tarde.", "mode": "text"}
+{"id": "es_045", "text": "El profesor corrigió todos los exámenes.", "mode": "text"}
+{"id": "es_046", "text": "Mi hermana estudia medicina en la universidad.", "mode": "text"}
+{"id": "es_047", "text": "El viento sopla fuerte durante la tormenta.", "mode": "text"}
+{"id": "es_048", "text": "Guardé el dinero en una caja segura.", "mode": "text"}
+{"id": "es_049", "text": "Los pájaros cantan al amanecer.", "mode": "text"}
+{"id": "es_050", "text": "El anciano cuenta historias interesantes.", "mode": "text"}
+{"id": "es_051", "text": "Necesitamos reparar el techo de la casa.", "mode": "text"}
+{"id": "es_052", "text": "La niña dibuja un paisaje con colores.", "mode": "text"}
+{"id": "es_053", "text": "El autobús estaba lleno esta mañana.", "mode": "text"}
+{"id": "es_054", "text": "Cortamos el pastel para la fiesta.", "mode": "text"}
+{"id": "es_055", "text": "Las nubes cubren el cielo esta tarde.", "mode": "text"}
+{"id": "es_056", "text": "Mi tío trabaja como carpintero.", "mode": "text"}
+{"id": "es_057", "text": "El perro persigue la pelota en el jardín.", "mode": "text"}
+{"id": "es_058", "text": "Preparamos una ensalada con tomate y lechuga.", "mode": "text"}
+{"id": "es_059", "text": "La biblioteca tiene miles de libros.", "mode": "text"}
+{"id": "es_060", "text": "El reloj de la torre marca las doce.", "mode": "text"}
+{"id": "es_061", "text": "Los turistas visitan las ruinas antiguas.", "mode": "text"}
+{"id": "es_062", "text": "Ella guarda sus recuerdos en un álbum.", "mode": "text"}
+{"id": "es_063", "text": "El pescador salió al mar muy temprano.", "mode": "text"}
+{"id": "es_064", "text": "Encontré las llaves debajo del sofá.", "mode": "text"}
+{"id": "es_065", "text": "La orquesta tocó una pieza magnífica.", "mode": "text"}
+{"id": "es_066", "text": "El jardinero riega las plantas cada día.", "mode": "text"}
+{"id": "es_067", "text": "Compramos boletos para el concierto.", "mode": "text"}
+{"id": "es_068", "text": "La abuela teje una bufanda de lana.", "mode": "text"}
+{"id": "es_069", "text": "El camión transporta materiales pesados.", "mode": "text"}
+{"id": "es_070", "text": "Las estrellas iluminan la noche clara.", "mode": "text"}
+{"id": "es_071", "text": "El ferrocarril corre rápido por el cerro.", "mode": "text"}
+{"id": "es_072", "text": "La señora española cocina paella.", "mode": "text"}
+{"id": "es_073", "text": "El niño risueño juega bajo la lluvia.", "mode": "text"}
+{"id": "es_074", "text": "Guillermo llegó con la llave amarilla.", "mode": "text"}
+{"id": "es_075", "text": "El jinete cruzó el jardín al galope.", "mode": "text"}
+{"id": "es_076", "text": "México exporta jugo de naranja.", "mode": "text"}
+{"id": "es_077", "text": "La araña teje su red en el rincón.", "mode": "text"}
+{"id": "es_078", "text": "El burro rebuzna junto al arroyo.", "mode": "text"}
+{"id": "es_079", "text": "Roberto arregló el carro rojo.", "mode": "text"}
+{"id": "es_080", "text": "La gallina cacarea en el corral.", "mode": "text"}
+{"id": "es_081", "text": "El águila vuela sobre la sierra.", "mode": "text"}
+{"id": "es_082", "text": "Julia trajo un ramo de jazmines.", "mode": "text"}
+{"id": "es_083", "text": "El muchacho ancho empujó la puerta.", "mode": "text"}
+{"id": "es_084", "text": "Xóchitl vende chiles y elotes.", "mode": "text"}
+{"id": "es_085", "text": "La oruga se convierte en mariposa.", "mode": "text"}
+{"id": "es_086", "text": "¿Dónde está la parada del autobús?", "mode": "text"}
+{"id": "es_087", "text": "¡Qué hermoso día de primavera!", "mode": "text"}
+{"id": "es_088", "text": "¿Cuánto cuesta este libro rojo?", "mode": "text"}
+{"id": "es_089", "text": "Tengo treinta y siete años de edad.", "mode": "text"}
+{"id": "es_090", "text": "¿Puedes ayudarme con esta maleta?", "mode": "text"}
+{"id": "es_091", "text": "¡No olvides cerrar la ventana!", "mode": "text"}
+{"id": "es_092", "text": "Son las cuatro y media de la tarde.", "mode": "text"}
+{"id": "es_093", "text": "¿Quieres café o prefieres té?", "mode": "text"}
+{"id": "es_094", "text": "El número de teléfono es cinco cuatro tres.", "mode": "text"}
+{"id": "es_095", "text": "¡Felicidades por tu nuevo trabajo!", "mode": "text"}
+{"id": "es_096", "text": "Cuando llegamos al pueblo, la gente celebraba una fiesta tradicional con música, comida y baile en la plaza principal.", "mode": "text"}
+{"id": "es_097", "text": "El científico explicó que el experimento requería mucha paciencia, precisión y varios meses de trabajo constante en el laboratorio.", "mode": "text"}
+{"id": "es_098", "text": "Durante las vacaciones de verano, mi familia y yo recorrimos varias ciudades del país, probando platillos regionales y conociendo a personas muy amables.", "mode": "text"}
+{"id": "es_099", "text": "Aunque el camino era largo y difícil, los excursionistas continuaron subiendo la montaña hasta alcanzar la cima al atardecer.", "mode": "text"}
+{"id": "es_100", "text": "La conferencia sobre historia antigua atrajo a estudiantes, profesores e investigadores de diferentes universidades del continente.", "mode": "text"}

@@ -9,10 +9,10 @@ Three passes:
   2. the same demos through our reimplementation (spfy_synth.exe), which takes
      vin/vdb/vcf as arguments and so needs no server and can run multithreaded;
      Speechify 2 mode forced OFF (--no-s2m), so these match the vendor engine;
-  3. every voice with Speechify 2 mode tables (<name>.s2m) and a 16 kHz bank
-     (<name>16.vdb) -- today Tom and Mara -- in Speechify 2 mode at 16 kHz
-     (spfy_synth --s2m --16k), over a set of common phrases plus one long
-     verbatim bulletin.
+  3. every voice with a Speechify 2 mode model (<name>.s215) and a 16 kHz bank
+     (<name>16.vdb) -- today TomNOAA and CrysMara -- in Speechify 2 mode at
+     16 kHz (spfy_synth --s2m --16k), over a set of common phrases plus one
+     long verbatim bulletin.
 
 config/SWIttsConfig.xml is backed up before the first edit and restored on the
 way out, including on Ctrl+C. Server output goes to a FILE, never a pipe: the
@@ -83,9 +83,14 @@ SERVER_TIMEOUT_S = 30.0
 
 LANGS = ("en-US", "es-MX", "fr-CA")
 
-# The clone voices share tom.vin byte for byte and their VDB audio is
-# synthetic -- fine to demo, never admissible as evidence about SpeechWorks.
-SYNTHETIC = {"aicraig", "crsmara", "crstom"}
+# Voices built by this project, not by SpeechWorks: fine to demo, never
+# admissible as evidence about the vendor's voices. The manifest calls them
+# "synthetic".
+SYNTHETIC = {"crysmara", "mikecraig", "tomnoaa"}
+
+# Kept in the repo as the build template CrysMara and MikeCraig came from,
+# but superseded, so not demoed.
+RETIRED = {"crsmara"}
 
 DISPLAY = {
     "tom": "Tom",
@@ -93,9 +98,6 @@ DISPLAY = {
     "javier": "Javier",
     "paulina": "Paulina",
     "felix": "Félix",
-    "aicraig": "Craig",
-    "crsmara": "C R S Mara",
-    "crstom": "C R S Tom",
     "crysmara": "Mara",
 }
 
@@ -146,7 +148,7 @@ def find_voices(fmt):
             continue
         for name in sorted(os.listdir(langdir)):
             vdir = os.path.join(langdir, name)
-            if not os.path.isdir(vdir):
+            if not os.path.isdir(vdir) or name in RETIRED:
                 continue
             vin = os.path.join(vdir, name + ".vin")
             vcf = os.path.join(vdir, name + ".vcf")
@@ -394,12 +396,21 @@ def pass_spfy(voices, results, workers):
                 "  %.2fs audio" % info["seconds"] if info else ""))
 
 
+def is_lfs_pointer(path):
+    """A Git LFS pointer left by a checkout made without LFS."""
+    if os.path.getsize(path) > 1024:
+        return False
+    with open(path, "rb") as f:
+        return f.read(40).startswith(b"version https://git-lfs.github.com/spec/")
+
+
 def s2m_voices(voices):
-    """Voices that carry Speechify 2 mode tables and a 16 kHz bank."""
+    """Voices that carry a Speechify 2 mode model and a 16 kHz bank."""
     out = []
     for v in voices:
+        model = os.path.join(v["dir"], v["name"] + ".s215")
         vdb16 = os.path.join(v["dir"], v["name"] + "16.vdb")
-        if os.path.isfile(os.path.join(v["dir"], v["name"] + ".s2m")) and os.path.isfile(vdb16):
+        if all(os.path.isfile(p) and not is_lfs_pointer(p) for p in (model, vdb16)):
             out.append(dict(v, vdb16=vdb16))
     return out
 
@@ -407,7 +418,7 @@ def s2m_voices(voices):
 def pass_s2m(voices, results, workers, baseline):
     s2m = s2m_voices(voices)
     if not s2m:
-        print("\n=== pass 3: skipped, no voice has .s2m tables and a 16 kHz bank ===")
+        print("\n=== pass 3: skipped, no voice has a .s215 model and a 16 kHz bank ===")
         return
     print("\n=== pass 3: Speechify 2 mode at 16 kHz (spfy_synth --s2m --16k): %s ==="
           % ", ".join(v["display"] for v in s2m))
@@ -467,7 +478,7 @@ def main():
     ap.add_argument("--skip", action="append", default=[], metavar="VOICE",
                     help="exclude this voice (repeatable)")
     ap.add_argument("--no-synthetic", action="store_true",
-                    help="exclude the cloned voices (%s)"
+                    help="exclude the voices built by this project (%s)"
                          % ", ".join(sorted(SYNTHETIC)))
     ap.add_argument("--skip-engine", action="store_true",
                     help="skip pass 1 -- no server, no config edits")
@@ -508,7 +519,7 @@ def main():
             print("%-10s %-7s %-10s %s%s" % (
                 v["name"], v["lang"], v["display"],
                 os.path.relpath(v["vdb"], ROOT),
-                "   [cloned voice, demo only]" if v["synthetic"] else ""))
+                "   [built by this project]" if v["synthetic"] else ""))
         return 0
 
     for d in (OUT_ENGINE, OUT_SPFY, OUT_S2M, TEXT_DIR, LOG_DIR):

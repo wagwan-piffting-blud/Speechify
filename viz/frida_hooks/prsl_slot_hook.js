@@ -109,9 +109,8 @@ Interceptor.attach(ADDR_PRSL_SLOT, {
         var thisPtrVal = ctx.ecx.toUInt32();
         var slotIdx    = ctx.esp.add(12).readU32();
         /* Caller return address: the PC of the function that called
-         * AddUnit. Used by spfy/test/diff/residue_to_fn.py to lift
-         * confidence from 'low' (hook-resolved) to 'high' (trace
-         * caller_addr). this.returnAddress is a Frida-provided
+         * AddUnit (it told hook-resolved callers apart from traced ones).
+         * this.returnAddress is a Frida-provided
          * NativePointer at onEnter; no Stalker, no mid-instruction
          * tracing -- a stack peek is function-entry-only by definition.
          * Captured unconditionally because plan 03-06 expects every

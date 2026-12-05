@@ -8,7 +8,7 @@
  *
  * Seven stages, derived from Festival's clunits build (lib/clunits_build.scm,
  * do_all) as it maps onto the shipped VIN chunks. See
- * reveng/README_TECHNICAL.md "Festival 1.4.2/1.4.3 provenance sweep" for the
+ * reveng/ENGINE.md "Festival and Flite lineage" for the
  * stage -> chunk correspondence and the evidence behind it.
  *
  * The one deliberate divergence from Festival: clunits' acoustic cluster-tree
@@ -111,7 +111,7 @@ int spfy_vb_s5_presel(const spfy_vb_ctx *ctx);
 /* S6  TREES -- Festival: acost:collect_trees (wagon), plus cost tables      */
 /*     durt/f0tr are per-phone CARTs over six categorical features; their    */
 /*     questions are value SETS, so a generator must emit subset splits, not */
-/*     the single-value tests wagon produces. See README_TECHNICAL.md.       */
+/*     the single-value tests wagon produces. See reveng/FORMATS.md.         */
 /*     Owns: durt f0tr ccos hist                                             */
 
 int spfy_vb_s6_trees(const spfy_vb_ctx *ctx);

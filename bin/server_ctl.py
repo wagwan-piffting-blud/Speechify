@@ -12,11 +12,13 @@ ${tts.voice.dir}/${tts.voice.language}/${name}/${name}.vcf, so leaving
 the language at en-US while selecting `felix` points at a path that does
 not exist.
 
+On Linux the server runs under wine through the bin/Speechify wrapper.
+
 Usage:
-    python spfy/test/oracle/server_ctl.py status
-    python spfy/test/oracle/server_ctl.py start
-    python spfy/test/oracle/server_ctl.py stop
-    python spfy/test/oracle/server_ctl.py use felix     # swap + restart
+    python bin/server_ctl.py status
+    python bin/server_ctl.py start
+    python bin/server_ctl.py stop
+    python bin/server_ctl.py use felix     # swap + restart
 """
 from __future__ import annotations
 

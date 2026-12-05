@@ -273,7 +273,9 @@ int  spfy_wsola_push_unit(spfy_wsola_streamer_t *s,
                           int align);
 
 /* PSOLA-aware variant. Same as spfy_wsola_push_unit but takes the F0
- * (raw Hz byte, 0=unvoiced/silence) at the boundary on each side:
+ * (the unit's F0 byte read as Hz -- it is really a log-pitch code, see
+ * reveng/FORMATS.md "Unit F0 bytes"; 0=unvoiced/silence) at the boundary on
+ * each side:
  *   f0_tail = previous unit's f0_end
  *   f0_head = new unit's   f0_start
  *

@@ -26,7 +26,7 @@
  * leaf-hit, containing the full question sequence taken plus the final
  * (mean, variance). Compatible with spfy/test/oracle/run_frida_capture.py.
  *
- * Anchors (SWIttsUSel.dll, confirmed via DLL_ANALYSIS.md and
+ * Anchors (SWIttsUSel.dll, confirmed via reveng/ENGINE.md "CART predictions" and
  * cart_accurate_hook.js):
  *   0x08E87C70   ESI-compare helper for q_type {3,4,5,8,9}
  *   0x08E87C90   question dispatcher entry  (q_type {1,2,7} caught here)

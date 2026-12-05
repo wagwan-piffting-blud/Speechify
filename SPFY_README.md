@@ -10,9 +10,6 @@ Windows, Linux, macOS, ARM and WASM from one source tree.
 PER-VOICE SUMMARY
 voice      lang       n     slot      uid     emit   byte-identical
 ------------------------------------------------------------------------------
-aicraig    en-US    221 10168/10168 10016/10016  221/221          221/221
-aimara     en-US    221 10168/10168 10016/10016  221/221          221/221
-aimara2    en-US    221 10168/10168 10016/10016  221/221          221/221
 jill       en-US    221 10168/10168 10076/10076  221/221          221/221
 tom        en-US    221 10168/10168 10016/10016  221/221          221/221
 javier     es-MX    100 6992/6992 6946/6946  100/100          100/100
@@ -21,22 +18,27 @@ felix      fr-CA    100 5578/5578 5578/5578  100/100          100/100
 ==============================================================================
 ```
 
-1405 phrases byte-identical, 70402/70402 slots, 69596/69596 path uids, and the
-gate exits 0 with no mismatch categories on any voice. Selection is audited
-against Frida traces captured from the original engine; `BYTE-IDENTICAL`
-compares the rendered samples.
+These are the SpeechWorks voices: 742 phrases byte-identical, 39898/39898
+slots, 39548/39548 path uids, and the gate exits 0 with no mismatch categories
+on any of them. Selection is audited against Frida traces captured from the
+original engine; `BYTE-IDENTICAL` compares the rendered samples. (Paulina's
+264 MB VDB is over GitHub's file limit, so her folder is not in git; she is in
+the `voices` release.)
 
-The build is a 32-bit C99 core that loads SpeechWorks's original voice data
-(VIN/VDB/VCF) plus an in-process host for the front-end DLL, one per language
+The core is C99 and loads SpeechWorks's original voice data (VIN/VDB/VCF). The
+Windows, linux-x86 and linux-armv7 builds are 32-bit; x86_64, arm64 and macOS
+are 64-bit. The front end is SpeechWorks's own 32-bit DLL, one per language
 (`SWIttsFe-en-US.dll`, `-es-MX`, `-fr-CA`; the shipped set also has de-DE,
 en-AU, en-GB, fr-FR, ja-JP and pt-BR, which are untested here). Every platform
 runs that DLL through the `src/host_emu` x86 interpreter, which is why the same
 source produces byte-identical WAVs on arm64 and x86_64 alike.
 
 The repository also carries voices built by this project rather than by
-SpeechWorks, currently `en-US/crsmara` and `en-US/crstom`. They are not part of
-the table above and cannot be: there is no original rendering of them to compare
-against. They are held to the container's own structural checks instead.
+SpeechWorks: `en-US/crysmara`, `en-US/tomnoaa` and `en-US/mikecraig`
+(`en-US/crsmara`, their build template, is retired). The original engine loads
+and renders them too, so `--all-voices` audits them as well; they are left out
+of the table above, which is about SpeechWorks's voices. Their results are in
+[en-US/README.md](en-US/README.md).
 
 ---
 
@@ -44,7 +46,7 @@ against. They are held to the container's own structural checks instead.
 
 | Surface | Status |
 |---|---|
-| CLI synth (`spfy_synth`, text to WAV) | yes, 100% audit on all 8 audited voices |
+| CLI synth (`spfy_synth`, text to WAV) | yes, 100% audit on every SpeechWorks voice |
 | en-US / es-MX / fr-CA voices | yes, byte-exact on each |
 | Windows SAPI 5 voice DLL (32-bit and 64-bit) | yes |
 | Desktop GUI (`spfy_gui`) | yes, every platform except static musl |
@@ -53,21 +55,37 @@ against. They are held to the container's own structural checks instead.
 | Inline phoneme escape (`\![.1pa.0tx]`) | yes |
 | Word / sentence / bookmark events | yes |
 | Linux / macOS / ARM builds, bit-exact to Windows | yes |
-| Speechify 4 mode (`--s4`) | yes, opt-in, see below |
+| Speechify 2 mode (`-2`, `--s2m`) | yes, opt-in, for voices with a model; see [Speechify 2 mode](#speechify-2-mode) |
+| Speechify 4 mode (`--s4`) | deprecated, still opt-in; see [Speechify 4 mode](#speechify-4-mode-deprecated) |
 | 8 kHz and 16 kHz voice databases | yes, see below |
+| In-browser web demo (WASM) | yes, <https://wagwan-piffting-blud.github.io/Speechify/> |
 
 Tested SAPI consumers: Balabolka, Windows Narrator.
 
 ### Release artifacts
 
-GitHub Actions builds ten artifacts on every push to `main` and attaches them to
-a date-versioned release:
+GitHub Actions builds the release on every push to `main` and attaches 21
+files to a date-versioned release:
 
 * Two Windows installers: `spfy-setup-<version>.exe` (x64) and
-  `spfy-setup-<version>-x86.exe` (32-bit, down to Windows 7 SP1).
+  `spfy-setup-<version>-x86.exe` (32-bit). Both install on Windows 7 or newer
+  (`MinVersion=6.1`), where the engine and the SAPI voice run. The GUI needs
+  the WebView2 runtime, which the installer does not bundle; that means
+  Windows 10 or newer in practice.
 * Eight unix tarballs: `linux-x86`, `linux-x86_64`, `linux-armv7`,
   `linux-arm64`, `linux-x86_64-musl`, `linux-arm64-musl`, `macos-arm64`,
-  `macos-x86_64`.
+  `macos-x86_64`. Each holds `bin/spfy_synth`, `bin/spfy_update`, the Tom
+  voice with his pitch marks, this file and the two findings documents; all
+  but the musl two also hold the GUI (below).
+* Ten standalone `spfy_synth` binaries, the whole engine in one file:
+  `spfy_synth-<target>-<version>` for the eight unix targets,
+  `spfy_synth-macos-universal-<version>` and
+  `spfy_synth-windows-x86-<version>.exe`. The macOS ones are signed and
+  notarized.
+* `spfy_synth-SHA256SUMS-<version>.txt`, checksums for those ten.
+
+The update manifest (`update.json`) goes to the rolling `updates` tag instead,
+and voices to the rolling `voices` tag.
 
 End users who only want the SAPI voice can take an installer from the
 [Releases page](https://github.com/wagwan-piffting-blud/Speechify/releases) and
@@ -94,7 +112,9 @@ rather than a bare binary:
   menu search find `spfy_gui` too.
 * **macOS**. `Speechify.app` in the tarball. Drag it to Applications and it is
   in Launchpad and Spotlight. Self-contained, so it still works once moved out
-  of the extracted folder.
+  of the extracted folder. It is not signed yet, so after a browser download
+  Gatekeeper blocks the first launch until you allow it (right-click > Open, or
+  System Settings > Privacy & Security).
 * **Linux**. `bin/spfy_gui`, plus `./install-desktop.sh` to add it to this
   user's applications menu; `--uninstall` removes it. The `.desktop` file is
   written at run time because the tarball is relocatable and `Exec=` has to be
@@ -121,7 +141,7 @@ then run "Refresh SAPI Voices". Or let the CLI do it, below.
 ```text
 spfy_synth --list-available            what the release offers, and what you have
 spfy_synth --list-available --json     the same, machine-readable
-spfy_synth --install-voice crsmara     download, verify, unpack, done
+spfy_synth --install-voice tomnoaa     download, verify, unpack, done
 ```
 
 `--install-voice` fetches the voice's zip from the rolling `voices` release,
@@ -146,7 +166,8 @@ else is there". The GUI's "Get voices..." button drives these two commands as a
 subprocess rather than reimplementing any of it, so the catalog fetch, the
 checksum and the unzip have one implementation.
 
-Both flags need a build with update support (`SPFY_HAVE_UPDATE_CHECK`); without
+Both flags need a build with update support (the `SPFY_HAVE_UPDATE_CHECK`
+compile definition, see below); without
 it they say so and exit 2. Unzipping uses vendored miniz. See
 [`spfy/third_party/miniz/README.md`](spfy/third_party/miniz/README.md) for why
 it is there and what was rejected.
@@ -178,8 +199,8 @@ What it does, and what it deliberately does not:
   carries the size and SHA-256 of each voice file; the size is checked first
   (free) and the hash only when the sizes match, which is the rare case. A
   computed hash is cached against the file's size and mtime, so a 96 MB VDB is
-  read once per rebuild, not once per check. Measured on CRS Tom: 0.57 s cold
-  across its 153 MB of voice files, 0.019 s warm.
+  read once per rebuild, not once per check. Measured on CRS Tom (a voice since
+  retired): 0.57 s cold across its 153 MB of voice files, 0.019 s warm.
 * **The SAPI DLL never checks anything itself.** It runs in-process inside
   Narrator and Balabolka, so on the first `Speak` it stats one small file and,
   at most once per process, starts a detached `spfy_update.exe`. No fetch, no
@@ -195,9 +216,11 @@ What it does, and what it deliberately does not:
 * Nothing is downloaded or installed for you by the check. The notification is
   a URL. Downloading is the separate, explicit `--install-voice` above.
 * **Only builds that ask for it have any of this in them.** The check lives
-  behind `SPFY_HAVE_UPDATE_CHECK`, set by the `spfy_synth` and
-  `spfy_synth_trace` targets alone. The WASM and Android builds compile the same
-  `src/cli/spfy_synth.c` from CMakeLists of their own and get exactly the file
+  behind `SPFY_HAVE_UPDATE_CHECK`, a compile definition (not an environment
+  variable) set by the `spfy_synth` and `spfy_synth_trace` targets alone. The
+  WASM build, and the Android port (maintained outside this repository),
+  compile the same `src/cli/spfy_synth.c` from CMakeLists of their own and get
+  exactly the file
   as it was before the feature existed: no version header, no network code, no
   new symbols. `build32.bat`, `build.bat`, `build_emu.bat`, `build_hosted.bat`,
   `build_linux.sh` and `build_macos.sh` all go through `spfy/CMakeLists.txt` and
@@ -212,18 +235,30 @@ The manifest lives at
 `https://github.com/wagwan-piffting-blud/Speechify/releases/download/updates/update.json`,
 a rolling tag, so the URL baked into every binary ever shipped keeps working.
 Point the checker somewhere else with `SPFY_UPDATE_URL`, including at a local
-file: `spfy_update --url file:///home/wags/ctmp/update.json --check`.
+file: `spfy_update --url file:///tmp/update.json --check`.
 
 Publishing, for the maintainer: `installer/updates/make_manifest.py` writes
 `update.json`, `installer/updates/pack_voices.py` builds the voice zips and the
-`voices.json` catalog, and `installer/updates/verify_manifest_assets.py` checks
-that every asset the manifest names is actually attached to the release.
+`voices.json` catalog, `installer/updates/verify_manifest_assets.py` checks
+that every asset the manifest names is actually attached to the release, and
+`installer/updates/prune_release_assets.py` deletes superseded voice zips. The
+`publish-voices.yml` workflow (run by hand) drives all four for the voices;
+`build-installer.yml` runs `make_manifest.py` after each release.
 
 ---
 
 ## Quickstart
 
+Clone with [Git LFS](https://git-lfs.com/) installed (`git lfs install` once,
+before cloning): the 16 kHz banks (`*16.vdb`), the Speechify 2 mode models
+(`*.s215`) and the parity gate's reference WAVs are LFS objects. Without LFS
+they arrive as ~130-byte pointer files, and the 8 kHz voices still work.
+
 ### Windows (msys2 mingw32)
+
+`build32.bat` expects the source at `%USERPROFILE%\Documents\Speechify\spfy`
+(its `SRC_DIR`) and builds into `C:\tmp\spfy_build32`. Edit `SRC_DIR` for a
+checkout elsewhere.
 
 ```cmd
 :: First time only - install the toolchain
@@ -247,19 +282,33 @@ After registration, "Speechify - tom", plus any other voice folder under
 appears in Balabolka, Narrator and similar, with the language and gender of its
 VCF.
 
+### Windows, cross-compiled from Linux
+
+```sh
+sudo apt install -y mingw-w64 cmake ninja-build wine
+BUILD_DIR=$PWD/build-win32 ./spfy/build_win_cross.sh
+```
+
+Builds the i386 engine, the CLIs and `spfy_sapi.dll`, then the 64-bit
+`spfy_sapi64.dll`, with Debian's mingw-w64. Build-time helpers run under wine.
+
 ### Linux / macOS
 
 ```sh
 sudo apt install -y build-essential cmake ninja-build gcc-multilib python3
 
-./spfy/build_linux.sh          # macOS: ./spfy/build_macos.sh
+BUILD_DIR=$PWD/build-linux32 ./spfy/build_linux.sh    # macOS: ./spfy/build_macos.sh
 
-/tmp/spfy_build_linux32/src/cli/spfy_synth \
+build-linux32/src/cli/spfy_synth \
   tom "The quick brown fox jumps over the lazy dog." /tmp/out.wav
 ```
 
-`gcc-multilib` is needed only for the 32-bit legs. SAPI is Windows-only and the
-top-level CMakeLists gates it on `if(WIN32)`, so it is skipped automatically.
+`build_linux.sh` makes a 32-bit (`-m32`) build; set `BUILD_DIR`, because its
+default is a path on the maintainer's machine. `gcc-multilib` is needed only
+for the 32-bit legs. `./spfy/build_macos.sh verify` builds, renders the
+reference phrase through Tom and checks the WAV's sha256. SAPI is Windows-only
+and the top-level CMakeLists gates it on `if(WIN32)`, so it is skipped
+automatically.
 
 CI uses `spfy/ci/build_unix.sh` for every unix target, native and emulated
 alike, so the legs cannot drift apart in flags or pass criteria. That script
@@ -274,7 +323,7 @@ the build unless the WAV's sha256 matches. The GUI is built separately by
 `spfy_synth <voice> "<text>" <out.wav>` is the short form. The voice is a folder
 name, matched case-insensitively, so `tom`, `Tom` and `TOM` all resolve to
 `en-US/tom/tom.vin`, `tom8.vdb`, `tom.vcf`. A path to the voice directory
-(`en-US/crstom`) is accepted too.
+(`en-US/tomnoaa`) is accepted too.
 
 Naming the three files explicitly still works, and is what scripts should keep
 using when they point at a voice outside the tree:
@@ -286,16 +335,18 @@ spfy_synth.exe en-US\tom\tom.vin en-US\tom\tom8.vdb en-US\tom\tom.vcf ^
 
 | Flag | Effect |
 |---|---|
-| `-f`, `--file <path>` | read input text from a file; the `"<text>"` positional is then omitted |
+| `-f`, `--file <path>` | read input text from a file; the `"<text>"` positional is then omitted. `--file=<path>` and `-f=<path>` work too |
 | `-q`, `--quiet` | suppress per-synth diagnostics (default) |
-| `-s`, `--silent` | suppress everything but real errors |
+| `-s`, `--silent` | suppress everything but real errors; `SPFY_SILENT=1` does the same |
 | `-v`, `--verbose` | full FE and synth pipeline diagnostics |
-| `-4`, `--s4` | Speechify 4 mode |
+| `-2`, `--s2m` | Speechify 2 mode, see [Speechify 2 mode](#speechify-2-mode) |
+| `--no-s2m` | force it off, ignoring `.s2m-enable` and `\!s2m` |
+| `-4`, `--s4` | Speechify 4 mode (deprecated) |
 | `--no-s4` | force it off, ignoring `SPFY_4_MODE` |
 | `--16k` | 16 kHz output: the `<voice>` form loads `<voice>16.vdb` (`SPFY_16K=1` does the same); see [Voice database sample rates](#voice-database-sample-rates) |
 | `--list-voices` | every voice the search can see, offline |
 | `--list-available` | what the `voices` release offers, and what you already have |
-| `--install-voice <name>` | download, verify and unpack one voice |
+| `--install-voice <name>` | download, verify and unpack one voice (`--install-voice=<name>` too) |
 | `--json` | machine-readable form of the two list commands |
 | `--version` | version and build kind (`dev-<sha>` or a release stamp) |
 | `--check-update` | check now and print the answer |
@@ -309,8 +360,8 @@ wrong phonemes, silently. `-f` reads UTF-8 and UTF-16 LE correctly.
 
 ### The trace stream
 
-`spfy_synth_trace --trace-stream` (the same engine source built with
-`SPFY_TRACE=1`; `spfy_synth` itself has no trace) writes one JSON object per
+`spfy_synth_trace --trace-stream` (the same engine source built with the
+`SPFY_TRACE=1` compile definition; `spfy_synth` itself has no trace) writes one JSON object per
 line to stdout, `{"stage":"<name>","data":{...}}`. Pair it with `--silent`.
 Tracing changes nothing that is heard: the WAV is byte-identical with and
 without it. The visualizer's tracers and its MCP server read this stream.
@@ -425,8 +476,11 @@ What changes between the rates, and what does not:
   ~20 ms; durations agree within 0.35%, and once each join's offset is taken out
   the downsampled 16 kHz render correlates with the 8 kHz one at NCC 0.93-0.99.
 
-Warning: `tom16.vdb` in this repo is **not** a SpeechWorks file. It is `tom8.vdb`
-extended by a bandwidth-extension model trained on Tom's own voice (2026-10-29,
+Warning: no 16 kHz bank in this repo is a SpeechWorks file. `tom16.vdb`,
+`jill16.vdb`, `javier16.vdb`, `crysmara16.vdb`, `mikecraig16.vdb` and
+`tomnoaa16.vdb` are each the voice's 8 kHz bank extended by a bandwidth-extension
+model (`reveng/voice_cloning/tombwe/`), taught by Tom for male voices and by
+Nuance Vocalizer Expressive Ava for female ones. For `tom16.vdb` (2026-10-29,
 replacing an earlier AudioSR bank):
 
 - An AP-BWE model learned Nuance Vocalizer Expressive Tom's 22 kHz recordings,
@@ -460,7 +514,8 @@ itself; on a plain `spfy_synth` run the tags were not ignored, they were read
 out loud.
 
 WASM is the same code, not a reimplementation: `wasm/CMakeLists.txt` compiles
-`src/cli/spfy_synth.c` into `spfy_synth_lib` with `SPFY_SYNTH_NO_MAIN`, and
+`src/cli/spfy_synth.c` into `spfy_synth_lib` with the `SPFY_SYNTH_NO_MAIN`
+compile definition, and
 `spfy_wasm_synth()` calls the same `spfy_synth_to_sink()` the CLI and the SAPI
 shim do. The web demo passes the textarea through verbatim and plays the PCM
 into `AudioContext.destination` with no gain stage, so nothing is masked
@@ -570,7 +625,8 @@ Accepted in plain text on the `spfy_synth` path, alongside the FE's own escapes:
 | `\!wpN` / `\!wdN` | rate as a **time-scale on the rendered audio** |
 | `\!ppN` / `\!pdN` | pitch, percent of base F0 (100 = unchanged); selection bias plus TD-PSOLA residual |
 | `\![ToBI:...]` | one-shot pitch-accent override on the next word; the bare form `[ToBI:H*]` is also accepted |
-| `\!s4m` (or `\s4m`) | Speechify 4 mode for this utterance only, and start of the utterance only |
+| `\!s2m` (or `\s2m`) | Speechify 2 mode for this utterance only; must lead the utterance (see [Speechify 2 mode](#speechify-2-mode)) |
+| `\!s4m` (or `\s4m`) | Speechify 4 mode (deprecated) for this utterance only, and start of the utterance only |
 
 `\!vp`, `\!rp`, `\!wp` and `\!pp` are stateful by design: they apply from where
 they appear to the end of the utterance. Use `\!vpr`, `\!rpr`, `\!wpr` and
@@ -625,7 +681,8 @@ the server default, and `\!rpr` / `\!rdr` reset to those values. Legal range is
 | spfy | 2.902 | 1.942 | 1.297 | 0.648 | 0.488 | 0.329 |
 
 Measured on "The national weather service has issued a warning.", vendor on tom
-and spfy on crstom, each relative to its own untagged render.
+and spfy on CRS Tom (a voice since retired), each relative to its own untagged
+render.
 
 #### How it works, and why it is not a selection bias
 
@@ -713,7 +770,7 @@ obvious rather than silently doing nothing.
 | `<voice>` | SAPI CLSID switch, handled by the SAPI runtime |
 | `<prosody rate>` | WSOLA frame-based time-stretch (post-process) |
 | `<prosody pitch>` | Hybrid: corpus selection bias (about +/-1.5 to +/-2 st on Tom) plus TD-PSOLA for the residual |
-| `<prosody volume>` | Per-sample scalar gain in the sink |
+| `<prosody volume>` | Fragments SAPI merges into one call carry it as an inline `\!vp`, applied per unit before WSOLA (see above); an unmerged fragment's volume is a per-sample gain in the sink |
 | `<break time>` | Zero-sample silence emit |
 | `<mark name>` | `SPEI_TTS_BOOKMARK` event |
 | `<phoneme alphabet ph>` | SAPI phone IDs to ARPAbet to SPR to inline FE escape |
@@ -757,214 +814,128 @@ handled:
 
 ---
 
-## Speechify 4 mode
+## Speechify 2 mode
 
-Speechify 3.0.5 performs no pitch modification at all: the F0 you hear is
-whatever the selected units already had. Speechify 4's intonation does not fall
-out of the same data, so spfy can add a stage 3.0.5 never had, a target F0
-contour applied to the chosen units by TD-PSOLA, driven by pitch marks measured
-from the voice's own audio.
+Speechify 2 mode speaks a voice with its learned model of the lost Speechify
+2.1.5 unit selector, the engine NOAA Weather Radio ran. The front end, the
+voice files and the audio path stay 3.0.5's; only the choice of units changes.
+It is off by default, and with it off the output is byte-identical to 3.0.5.
+Background, and what the models are: [SPEECHIFY_2_FINDINGS.md](SPEECHIFY_2_FINDINGS.md).
 
-It is off by default and everything it touches is identity when off. See
-[SPEECHIFY_4_FINDINGS.md](SPEECHIFY_4_FINDINGS.md) for what is and is not
-claimed about it.
+```sh
+spfy_synth -2 tomnoaa "This is a radar indicated threat." out.wav
+spfy_synth -2 --16k crysmara "Highs in the lower 60s." out16.wav
+spfy_synth tomnoaa '\!s2m This is a radar indicated threat.' out.wav
+```
+
+(Single quotes keep the shell away from the `!`.)
+
+### Voices with a model
+
+| voice | model | phrase rules |
+|---|---|---|
+| TomNOAA | `en-US/tomnoaa/tomnoaa.s215` | `tomnoaa.s2r` |
+| CrysMara | `en-US/crysmara/crysmara.s215` | `crysmara.s2r` |
+
+The models are Git LFS objects (see [Quickstart](#quickstart)); the `voices`
+release zips include them. Any other voice has no model (see below).
+
+### Switching it on and off
+
+- `-2` or `--s2m`: for the whole run. `SPFY_2_MODE=1` does the same for callers
+  that cannot pass flags.
+- A file named `.s2m-enable` in the voice folder: the voice turns the mode on by
+  itself, in the CLI, the GUI and both SAPI DLLs. It is a local switch: it is not
+  in git and not in the voice zips, so create it yourself (`touch
+  en-US/tomnoaa/.s2m-enable`).
+- `\!s2m` (or `\s2m`) leading the text: for that one utterance, like `\!s4m`.
+  Leading whitespace is fine; anywhere else the tag is read out loud. It may
+  come before or after a leading `\!s4m`. A tag with no words after it (a SAPI
+  host that split the text) is kept for the next utterance that has words.
+- The GUI's **Speechify 2 mode** checkbox, enabled only for a voice with a
+  model. It starts from the voice's `.s2m-enable` and is remembered per voice.
+- `--no-s2m` forces the mode off: it ignores `.s2m-enable` and `\!s2m`.
+  `SPFY_2_MODE=0` ignores `.s2m-enable`, but a leading `\!s2m` still turns the
+  mode on for its utterance.
+
+In SAPI, a voice in the mode speaks from its 16 kHz bank (`<voice>16.vdb`) when
+it has one. On the command line the rate is chosen separately, with `--16k`.
+
+### What it loads
+
+- `<voice>.s215` beside the VIN: the model. `SPFY_S215_MODEL=<file>` loads
+  another file instead, and also runs the selector without the mode being on.
+- `<voice>.s2r` beside the VIN: phrase rules, text rewrites applied before the
+  front end, mostly pauses 2.1.5 made on air that 3.0.5 does not. They apply
+  only while a model is speaking. `SPFY_S2M_RULES=<file>` loads another file;
+  `SPFY_S215_NO_S2R=1` turns them off.
+- `SPFY_S215_THREADS=N`: worker threads for the selector (default: the number
+  of CPUs, at most 16; `1` is single-threaded). It is read with `getenv()`, so
+  a SAPI host must have it set before the host starts.
+
+Each utterance takes two passes. The stock 3.0.5 search runs once into a sink
+that discards the audio, to collect the duration and pitch targets the voice's
+own trees give each half-phone. The selector then picks a unit for every
+half-phone, and the audible pass plays those picks. When the front end and the
+engine disagree on the number of sounds, that utterance is spoken by the stock
+search; the trace stream's `s2m_info` event says so (`fallback`).
+
+### When a voice has no usable model
+
+The mode was asked for, but the model is missing, cannot be loaded, or was
+built for a voice with a different number of units:
+
+- **CLI:** spfy says why once on stderr, `Speechify 2 mode: this voice has no
+  model (.../tom.s215 not found); the 3.0.5 selector speaks instead`, speaks
+  with the 3.0.5 selector and exits 0.
+- **CLI with `SPFY_S2M_ERROR_FILE=<file>`:** the reason is written to that
+  file, nothing is spoken and the exit code is 3. The GUI and the 64-bit SAPI
+  DLL set this, so they can show the reason instead of silently speaking 3.0.5.
+- **SAPI:** nothing is spoken, and a message box gives the reason, once per
+  reason per process. `SPFY_SAPI_NO_MSGBOX=1` suppresses the box for unattended
+  hosts.
+
+### Tracing and tuning
+
+`spfy_synth_trace --trace-stream` emits `s2m_slot`, `s2m_path`, `s2m_props`
+and `s2m_info` events for the selector's plan; see
+[The trace stream](#the-trace-stream). The model's weights can be overridden
+for research (`SPFY_S215_W` and others) and its choices dumped; those
+variables are listed under
+[Appendix: other environment variables](#appendix-other-environment-variables).
+
+---
+
+## Speechify 4 mode (deprecated)
+
+Speechify 4 mode is deprecated: it is still compiled in and still works, but it
+is no longer developed, and the premise behind it (that NOAA Weather Radio ran
+an unreleased "Speechify 4") turned out to be wrong; see
+[SPEECHIFY_2_FINDINGS.md](SPEECHIFY_2_FINDINGS.md). Its measurements and design
+notes are in [SPEECHIFY_4_FINDINGS.md](SPEECHIFY_4_FINDINGS.md).
+
+Speechify 3.0.5 performs no pitch modification at all. S4 mode adds a stage
+3.0.5 never had: a target F0 contour from the front end's accent marks, applied
+to the chosen units by LP-PSOLA on pitch marks measured from the voice's own
+audio. It is off by default and everything it touches is identity when off.
 
 ```cmd
 spfy_synth.exe --s4 tom "This is a radar indicated threat." out.wav
 ```
 
-`-4` is a synonym for `--s4`; `SPFY_4_MODE=1` does the same for callers that
-cannot pass flags. `--no-s4` forces it off even when the variable is exported,
-and beats the `\!s4m` tag too.
-
-### It needs the voice's pitch marks
-
-`<voice>8.pmindex` and `<voice>8.pmdata` beside the VDB. The stem is derived
-from the VDB path (`tom8.vdb` gives `tom8`), or set `SPFY_PROSODY_PM` to point
-elsewhere. Only Tom ships with marks, so S4 mode is Tom-only in practice.
-
-### From a SAPI host: the `\!s4m` tag
-
-A SAPI consumer such as Balabolka can only hand the engine text, so the switch
-also exists in the text:
-
-```text
-\!s4m \![ToBI:H*]This is a radar indicated threat.
-```
-
-`\s4m` and `\!s4m` are both accepted. It works only at the very start of the
-utterance; leading whitespace is fine, anything else before it is not. A tag
-appearing anywhere else is left completely alone and gets spoken aloud, which is
-deliberate, so a misplaced tag is immediately obvious rather than silently doing
-nothing. `\s4model` is a word, not a tag.
-
-It applies to that one utterance only. Every variable the mode writes is saved
-beforehand and restored afterwards, so a tagged sentence does not change the
-sentences after it, which matters in a host like Balabolka where one process
-speaks many utterances and a sticky switch could not be turned off short of
-restarting.
-
-### The contour redistributes pitch rather than imposing a shape
-
-S4 mode used to apply a -6 st declination across the phrase plus a 2.57 st
-phrase-final fall. Both are now off by default, and that is the single biggest
-change the mode has had.
-
-The units are selected from real bulletin speech, so they already carry a
-declination and already carry a final fall; the contour was adding a second one
-on top of each. Measured from the engine's own mark dump, with the same phrases
-rendered with the contour zeroed as the reference:
-
-| phrase | span | Tom's own units | tail, own units | old `DECL_ST=-6` |
-|---|---|---|---|---|
-| radar | 1.50 s | -0.71 st/s | -0.79 st | -3.54 st/s, tail -2.52 st |
-| tor | 3.70 s | -0.89 st/s | -0.77 st | -2.57 st/s, tail -3.74 st |
-| svr | 5.51 s | -0.61 st/s | -1.05 st | -1.44 st/s, tail -3.07 st |
-
-`DECL_ST` is a total over normalised position, so the same -6 st was crammed
-into whatever length the phrase happened to be, making the shortest phrase the
-steepest, at five times the rate the voice ever uses. Zero-meaning then split
-the error both ways: the tail sat 2.5 to 3.7 st below Tom's median while the
-onset was pushed to +3.9 st above it. Two listeners described the two ends
-independently, as "robotic at the high end" and "as if he's at the end of a very
-long sentence with no breaths taken". `SPFY_RATE` could not fix it, because
-stretching the phrase stretches the curve with it.
-
-With both off, the realised tail is -1.19 / -0.82 / -0.97 st against the units'
-own -0.79 / -0.77 / -1.05. This is not the stage doing nothing: 94 to 97% of
-marks are still warped. The accents, downstep and per-word offsets all still
-run. What stopped is the contour arguing with the phrase's overall shape.
-
-To get declination back, use `SPFY_PROSODY_DECL_RATE_ST_S` rather than
-`DECL_ST`: it is semitones per second, so the slope stops depending on phrase
-length, and `SPFY_PROSODY_DECL_MAX_ST` bounds what a long sentence can
-accumulate. `-0.35` was the intermediate setting; `-0.20` is gentler.
-`SPFY_PROSODY_FALL_ST=2.57` restores the old phrase-final fall.
-
-For bulletin-length text a shallower ramp reads better than for a standalone
-sentence, because the contour resets at every phrase boundary rather than once.
-Start from `SPFY_PROSODY_DECL_ST=-3` with `SPFY_PROSODY_MAX_ST=4`.
-
-### LP-PSOLA: how the pitch change is realised
-
-S4 mode shifts pitch through the LP residual, not the waveform
-(`SPFY_PSOLA_METHOD=lp`). `td` restores plain TD-PSOLA.
-
-Plain TD-PSOLA has a known weakness: raising pitch means emitting more glottal
-pulses than the recording contains, so grains get duplicated, and a grain
-carries a pulse plus the formant ring after it. Packing grains closer packs the
-rings together, the closed phase disappears, and the result is a pressed, buzzy
-voice. Listeners here described it as "straining to hit the notes", and
-asymmetrically: raising pitch strained, lowering it did not. That asymmetry is
-inherent, because lowering pitch spreads pulses apart and lets more closed phase
-through, which is what a real voice does.
-
-A dose ladder judged by ear (0.2 / 0.5 / 1.0 / 3.0 st) came out cleanly
-monotonic, the signature of an artifact proportional to how far grains move.
-Everything that left that distance alone failed: sub-sample and blended grain
-placement, asymmetric up-limiting, the 95 Hz floor, a dead zone, and unit
-re-selection. Re-selection cannot help in relative mode at all, because the
-shift is the contour, whatever unit sits in the slot.
-
-LP-PSOLA runs the grain walk on the LP residual (order 10, fitted
-pitch-synchronously at each glottal mark) and rebuilds the formants afterwards
-with coefficients pinned to the original time axis, so formants stay put while
-only the excitation moves. A duplicated residual pulse duplicates far less
-signal, and the ring is regenerated rather than copied.
-
-Measured: 0 fallbacks in 94 units, +9.8% synthesis time, within 0.9 dB of TD in
-every band. By ear it removes the stutter while keeping the accent strength, so
-the artifact and the prosody are no longer traded against each other.
-
-LP mode declines to run when every ratio is exactly 1.0. That is deliberate:
-with a zeroed contour the TD path reconstructs the input bit-for-bit and the
-identity gate depends on it, whereas a filter pair round-trips only to
-floating-point accuracy. An unstable fit or a diverging synthesis filter also
-falls back to TD silently; `SPFY_PSOLA_LP_STATS=1` reports the rate.
-
-### Sub-sample grain placement
-
-TD-PSOLA moves each glottal pulse to a new position. The original code rounded
-that position to a whole sample, and consecutive pulses round independently, so
-the realised period differed from the requested one by up to a full sample. At
-Tom's roughly 70-sample period that is a random +/-0.25 semitone on every
-glottal cycle, heard as roughness. Measured on three bulletins at 8.7 to 9.4
-cents mean, 25 cents at the 95th percentile.
-
-S4 mode now places grains at their exact fractional position instead
-(`SPFY_PSOLA_SMOOTH=1`, on by default in the mode). On a synthetic probe that
-locates pulses in the rendered audio, jitter drops from 0.2926 samples to
-0.0257; the instrument's own floor is 0.0259, so the error is gone rather than
-reduced. `SPFY_PSOLA_SMOOTH=0` restores the original behaviour for A/B.
-
-In listening, nobody could hear a difference. It is kept on because it removes a
-real error and takes a confound out of the way of later work, not because it
-fixed anything audible. If the roughly 11% extra synthesis time is not worth it,
-set `SPFY_PSOLA_SMOOTH=0` and nothing else changes.
-
-The cost is real and bounded. Moving a signal by a fraction of a sample requires
-resampling it, and a half-sample delay has exactly zero gain at Nyquist for any
-symmetric filter. On real renders that shows up as -0.6 to -1.2 dB between 3.8
-and 4.0 kHz, a band holding about 0.5% of the energy; everything below 3.6 kHz
-stays within +/-0.2 dB.
-
-None of this touches the engine proper: the byte-exact audit still passes on
-every voice, and the prosody stage with a zeroed contour is still bit-identical
-to the stage being off, at every `SPFY_PSOLA_SMOOTH` level.
-
-### Prosodic position is a target, and it is addressable
-
-`The National Weather Service.` and `m The National Weather Service.` realise
-the word "the" differently, and for a long time that looked unreachable. It is
-not the front end: the FE tagging for `<the>` is byte-identical in both, with
-the same POS `det`, stress `0`, phones `dh ix` and syllable mark.
-
-What changes is the CART prosodic-position target, five features per half-phone,
-named by the engine's own VCF weights:
-
-| | VCF weight | meaning |
-|---|---|---|
-| `sp[0]` | `PHRASE_POS_MISMATCH_COST` | syllable position in phrase |
-| `sp[1]` | `STRESS_MISMATCH_COST` | stress / syllable type |
-| `sp[2]` | `SYLL_IN_WORD_MISMATCH_COST` | syllable within word |
-| `sp[3]` | `WORD_IN_PHRASE_MISMATCH_COST` | word position in phrase |
-| `sp[4]` | `PHONE_IN_SYL_MISMATCH_COST` | phone within syllable |
-
-Putting any word in front of "the" moves two of them, `sp[0]` from 1 to 8 and
-`sp[3]` from 5 to 2, because both are purely positional. Measured one at a time,
-only `sp[3]` matters: forcing `sp[0]` alone changes nothing whatsoever, while
-forcing `sp[3]` alone reproduces the entire effect.
-
-`SPFY_SP_OVERRIDE` sets them directly. Half-phone indices, `;` between entries,
-`-` keeps a component:
-
-```text
-SPFY_SP_OVERRIDE=2:-,-,-,2,-;3:-,-,-,2,-;4:-,-,-,2,-;5:-,-,-,2,-
-```
-
-Indices count half-phones over the whole phrase including the leading pau,
-matching `SPFY_SP_TARGET_DUMP` and `SPFY_PROSODY_SLOT_DUMP`. Unset is a no-op,
-so the byte-exact audit is untouched.
-
-On this example that takes half-phone agreement with the `m` render from 20/38
-to 34/38 without saying the "m". It does not reach 38/38 and cannot: in `m The`
-the `dh` of "the" is joined to the `m` of "em", so part of the difference is
-join context rather than target, and no target override reaches that. The `ix`
-half matches exactly; the `dh` half does not. It also costs duration, with "the"
-going from 65 ms to 78 ms against the 66 ms the `m` version produces, because
-`sp` feeds the duration tree as well as the unit cost.
-
-### Tuning it
-
-The mode sets environment defaults, so any variable you set yourself wins:
-
-```sh
-SPFY_4_MODE=1 SPFY_PROSODY_DECL_ST=-3 spfy_synth ...
-```
-
-does exactly what it looks like. The values it installs are `SPFY4_*` `#define`s
-at the top of `spfy/src/cli/spfy_synth.c`; edit them there to change what the
-mode means.
+- `--s4` or `-4`, or `SPFY_4_MODE=1`, for the whole run. `--no-s4` forces it
+  off, beating both the variable and the tag.
+- `\!s4m` (or `\s4m`) at the very start of the utterance, for SAPI hosts that
+  can only pass text: that utterance only. Every variable the mode writes is
+  saved and restored around it. A tag anywhere else is read out loud, and
+  `\s4model` is a word, not a tag.
+- It needs `<voice>8.pmindex` and `<voice>8.pmdata` beside the VDB (the stem
+  comes from the VDB path, `tom8.vdb` gives `tom8`), or `SPFY_PROSODY_PM`. Tom
+  and TomNOAA ship with marks.
+- The mode only sets environment defaults, the `SPFY4_*` `#define`s at the top
+  of `spfy/src/cli/spfy_synth.c`, so any variable you set yourself wins:
+  `SPFY_4_MODE=1 SPFY_PROSODY_DECL_ST=-3 spfy_synth ...`. The stage's variables
+  are under [Prosody stage](#prosody-stage).
 
 ---
 
@@ -1011,7 +982,7 @@ rendered samples in one run.
 
 ```sh
 python spfy/test/oracle/master_spfy_parity.py \
-  --exe /tmp/spfy_build_linux32/src/cli/spfy_synth
+  --exe build-linux32/src/cli/spfy_synth
 ```
 
 ```powershell
@@ -1019,12 +990,23 @@ python spfy\test\oracle\master_spfy_parity.py `
   --exe C:\tmp\spfy_build32\src\cli\spfy_synth.exe
 ```
 
-Without `--voice` it audits Tom. `--all-voices` runs all eight and prints the
-per-voice summary at the top of this file; it already includes Tom, so there is
-no need to run the gate twice. Each voice follows its language's corpus
-(`corpus.jsonl`, `corpus_es_MX.jsonl`, `corpus_fr_CA.jsonl`) automatically.
-`--allow-missing-traces` audits what it can when a voice's traces are
-incomplete, rather than refusing outright.
+Without `--voice` it audits Tom. `--all-voices` audits every voice folder with
+a complete 8 kHz trio and prints a per-voice summary like the one at the top of
+this file; it already includes Tom, so there is no need to run the gate twice.
+Each voice follows its language's corpus (`corpus.jsonl`, `corpus_es_MX.jsonl`,
+`corpus_fr_CA.jsonl`) automatically. `--allow-missing-traces` audits what it
+can when a voice's traces are incomplete, rather than refusing outright.
+
+What comes with the repository, and what does not:
+
+- **The corpora and the audio answer key are tracked.** `spfy/test/oracle/engine_ref/`
+  holds the original engine's renders of every corpus phrase, Tom's at the top
+  level and one folder per other voice (WAVs through Git LFS). Voices that are
+  no longer in the repo are left out.
+- **The selection answer keys are not.** `traces_master*/` (Frida captures from
+  the original engine, about 1.2 GB) stay on the maintainer's machine. Without
+  them, use `--audio-only`, which measures `BYTE-IDENTICAL` alone;
+  `--all-voices` does that by itself for a voice with no traces, and says so.
 
 Exit code is 0 only when everything measured matched; 1 is a mismatch and 2 is a
 missing or broken answer key.
@@ -1034,18 +1016,29 @@ fails. `PATH UID` once read 100% while the audio gate was failing. Read
 `BYTE-IDENTICAL`; the rest tell you where a regression is, not whether one
 exists.
 
-`BYTE-IDENTICAL` requires the original engine, since it renders the reference
-through `bin/spfy_dumpwav.exe`. Use `--no-audio` where the engine is
-unavailable, but the selection metrics alone do not imply the audio matches.
+`BYTE-IDENTICAL` compares against `engine_ref/`. With the original engine
+running (`bin/Speechify`, see [README.md](README.md)) the gate re-renders a
+missing or stale reference through `bin/spfy_dumpwav`; without it, it uses the
+tracked WAVs and says they were not re-verified. `--no-audio` skips the stage,
+but the selection metrics alone do not imply the audio matches.
 
 Any engine change must leave `--all-voices` exiting 0: 221/221 on each en-US
-voice, 100/100 on each es-MX and fr-CA one. Every feature described in this file
-is environment-gated with an identity default specifically so that stays true.
+SpeechWorks voice, 100/100 on each es-MX and fr-CA one. Every feature described
+in this file is environment-gated with an identity default specifically so that
+stays true.
 
 The gate's audio stage strips `SPFY_*` from the child environment by design, so
-a change hidden behind an env switch cannot be scored through it. Use
-`env_bytes.py "KEY=VALUE" <voice...>`, which renders each corpus both ways and
-diffs against `spfy/test/oracle/engine_ref/`.
+a change hidden behind an env switch cannot be scored through it. There is no
+`env_bytes.py`; use `spfy/test/oracle/vendor_env_ab.py`, which renders text
+files under several `SPFY_*` environments and byte-compares each against a
+reference WAV (set `SYNTH` at its top to your build first):
+
+```sh
+python spfy/test/oracle/vendor_env_ab.py en-US/tom "base=" "rev=SPFY_ZERO_DUR_SKIP=1" \
+  -- text.txt:spfy/test/oracle/engine_ref/text_001.wav
+```
+
+The corpus text for an id is in `corpus.jsonl`.
 
 ---
 
@@ -1130,7 +1123,19 @@ SPFY_UPDATE_TIMEOUT=N         seconds for the whole transfer (5 inline in
 SPFY_VOICE_DIR=<path>         where voices are searched for and installed
 ```
 
-### Speechify 4 mode
+### Speechify 2 mode
+
+```text
+SPFY_2_MODE=1                 on for the run (as -2); =0 ignores .s2m-enable
+SPFY_S215_MODEL=<file>        the model to load instead of <voice>.s215
+SPFY_S2M_RULES=<file>         the phrase rules to load instead of <voice>.s2r
+SPFY_S215_NO_S2R=1            no phrase rules
+SPFY_S215_THREADS=N           selector threads (default: CPUs, at most 16)
+```
+
+See [Speechify 2 mode](#speechify-2-mode).
+
+### Speechify 4 mode (deprecated)
 
 ```text
 SPFY_4_MODE=1                 the whole recipe: accents on, the 95 Hz floor
@@ -1197,7 +1202,8 @@ SPFY_PSOLA_LP_STATS=1         report per unit whether LP ran or fell back
 # Selection (opt-in, see the warning below)
 SPFY_PROSODY_RESELECT=1       post-Viterbi F0-aware substitution
 SPFY_PROSODY_RESELECT_BAND=1  target the landing BAND rather than a point
-SPFY_PROSODY_RESELECT_BAND_LO/_HI   band bounds (default: the F0 knee's)
+SPFY_PROSODY_RESELECT_BAND_LO=N    lower band bound, Hz (default: F0_FLOOR_HZ)
+SPFY_PROSODY_RESELECT_BAND_HI=N    upper band bound, Hz (default: F0_CEIL_HZ)
 SPFY_PROSODY_RESELECT_CROSS=N cost of leaving the neighbour's recording (2.0)
 
 # Diagnostics
@@ -1210,9 +1216,13 @@ SPFY_PSOLA_GRAIN_DUMP=<path>  one line per synthesis grain (position, source
                               mark, window, ratio, sub-sample offset) plus a
                               per-unit coverage summary
 SPFY_SP_TARGET_DUMP=1         per half-phone CART prosodic-position target
-SPFY_SP_OVERRIDE=<spec>       force that target; see the prosodic-position
-                              section above
-SPFY_ETAG_DUMP=1              inline-tag resolver output + per-word map
+SPFY_SP_OVERRIDE=<spec>       force that target: half-phone index, then the
+                              five values, `-` keeps one, `;` between
+                              entries, e.g. 2:-,-,-,2,-;3:-,-,-,2,-
+                              (indices as in SPFY_SP_TARGET_DUMP)
+SPFY_ETAG_DUMP=1              inline-tag resolver output + per-word map, only
+                              for text with `\!` tags (SPFY_ETAGS_DUMP, in
+                              the appendix, prints every utterance)
 ```
 
 `SPFY_PSOLA_SMOOTH=2` is a judgment call, not a defect fix. Level 1 removes a
@@ -1235,7 +1245,18 @@ SPFY_RATE=F                   whole-utterance time-scale, applied AFTER
 SPFY_INTERWORD_MS=N           inter-word silence (0 = engine-faithful)
 SPFY_INTERWORD_FLOOR=N        dither level in those gaps (24)
 SPFY_GAP_FADE_MS=N            crossfade width across an inserted gap (28)
+SPFY_INTERPHRASE_MS=N         N ms of silence between phrases (0..500, 0 =
+                              off); a longer \!pN at that point wins
+SPFY_PAUSE_SCALE=F            multiply each phrase's leading and trailing
+                              pause (0..8, default 1; result capped at 2 s)
+SPFY_PAUSE_EXTRA_MS=N         add N ms (may be negative) to both of them
+SPFY_PAUSE_LEAD_EXTRA_MS=N    add N ms to the leading pause only
+SPFY_PAUSE_TRAIL_EXTRA_MS=N   add N ms to the trailing pause only
 ```
+
+The `SPFY_PAUSE_*` knobs touch only phrase-edge pauses, never an inline
+`\!pN`, and do nothing while a rate tag (`\!rp` / `\!rd`) is active or with
+`SPFY_PAU_FULL_DUR=1`. All of them are identity at their defaults.
 
 ### SSML
 
@@ -1293,6 +1314,24 @@ every edge reads as absent.
 SPFY_SAPI_DEBUG=1             SAPI DLL log to %TEMP%\_sapi_dbg.log
                               (must be set in the CONSUMER process env)
 SPFY_SAPI_PHONE_DEBUG=1       append raw pPhoneIds to %TEMP%\_sapi_phone_log.txt
+SPFY_SAPI_NO_MSGBOX=1         no Speechify 2 mode error box, for unattended
+                              hosts (nothing is spoken either way)
+```
+
+Internal plumbing, set by the SAPI DLLs, the GUI or the test harnesses. Do not
+set these by hand:
+
+```text
+SPFY_PITCH_SEMITONES=N        the 64-bit SAPI DLL passes the host's pitch to
+                              spfy_synth.exe: scales the selection F0 target
+                              by 2^(N/12), +/-12; selection only, no DSP
+SPFY_S2M_ERROR_FILE=<file>    Speechify 2 mode model unusable: write why to
+                              <file>, speak nothing, exit 3 (GUI, 64-bit SAPI)
+SPFY_PHRASE_EVENTS_FILE=<file>  "sample_offset<TAB>phrase_index" per phrase;
+                              nothing in the repo sets it yet
+SPFY_SAPI_VOICE_ROOT=<dir>    load the voice from <dir>\<name> instead of
+                              Documents\Speechify\<lang> (test harness)
+SPFY_FIRST_PHRASE_ONLY=1      speak only the first phrase (parity gate)
 ```
 
 ### Engine-faithfulness reverts
@@ -1301,9 +1340,11 @@ Kept for regression diagnosis. Each one restores a behaviour that was wrong;
 setting any of them will break parity, which is the point. Every one is a no-op
 unset, so the shipped path is the engine-faithful path.
 
-Because the gate strips `SPFY_*`, score these with `env_bytes.py` rather than
-through the gate itself. The per-voice deltas quoted below come from that tool
-over all eight voices.
+Because the gate strips `SPFY_*`, score these with
+`spfy/test/oracle/vendor_env_ab.py` (see [Parity gate](#parity-gate)) rather
+than through the gate itself. The per-voice deltas quoted below were measured
+when each fix went in, over the voices of the time (aicraig, aimara and
+aimara2 have since been removed).
 
 #### Concatenation / WSOLA
 
@@ -1393,7 +1434,6 @@ SPFY_HP_EARLY_EXIT_VAL=<f>    override that early exit's slack (default is
 SPFY_HP_BIN_LROUND=1          revert HP_PRUNE truncation-binning fix
 SPFY_NO_HP_PRUNE_BIN39_GUARD=1  always filter, ignoring the break-bin<39 gate
 SPFY_NO_HP_SORT_UID_TIE=1     sort survivors by cost only (no uid tie-break)
-SPFY_D_IDX_TARGET=1           revert D-span indexing to target_idx
 SPFY_NO_UNIT_PHONE_CTX=1      stop reading q3/q4 from the unit table
 SPFY_NO_ANCHOR_DURT_WALK=1    skip the anchor's durt walk entirely
 SPFY_ANCHOR_VOICING_GATE=1    re-enable voicing gate in anchor init
@@ -1433,6 +1473,12 @@ SPFY_PROSODY_PM_LEADIN=0      treat each unit's lead-in offset as a period
 spfy/
   CMakeLists.txt
   build32.bat  build_linux.sh  build_macos.sh   local builds
+  build_win_cross.sh                the Windows build, cross-compiled on Linux
+  build_hosted.bat                  spfy_synth_trace.exe for the visualizer
+  build_sapi64.bat  build64_vb.bat  64-bit SAPI shim; 64-bit voice-builder tools
+  build.bat                         x64, SPFY_FE_HOSTED=OFF: in-house front end,
+                                    not engine-faithful
+  build_emu.bat                     x64 with the real front-end DLL
   ci/
     build_unix.sh                   the one script every CI unix leg runs
     build_gui_linux.sh              the GUI, native or cross, same ceiling
@@ -1440,6 +1486,8 @@ spfy/
   gui/                              Tauri desktop app (see its own README)
   wasm/                             Emscripten target + web front end
   third_party/miniz/                vendored zip + inflate, for voice install
+  tools/                            codegen, check_env_doc.py (the CI check
+                                    that this file names every SPFY_* variable)
   src/
     common/       obfuscation (XOR), riff, file_io, env, log, voice_find,
                   ssml (the SSML-to-inline-tag translator)
@@ -1448,14 +1496,17 @@ spfy/
     text_norm/    text normalisation
     g2p/          grapheme-to-phoneme
     usel/         hash, PRSL, costs (S/D/SP/F0/FLAG), build_graph, link_graph,
-                  slot_ctx, anchor_score, viterbi DP
+                  slot_ctx, anchor_score, viterbi DP; s215*.c and gbdt.c, the
+                  Speechify 2 mode selector
     prosody/      pmarks, contour, psola_unit, reselect     (the S4 stage)
+    vb/           voice builder (spfy_vb_build and friends)
     wsola/        ulaw, wav writer/sink, WSOLA streamer, span DSP
     dsp/          pitch_shift (TD-PSOLA), time_stretch (WSOLA frame-based)
     fe_host/      FE driver + parse
     fe_internal/  in-house FE, for A/B against the hosted one
-    fe/           earlier hand-written FE stages, still linked for shared
-                  utilities
+    fe/           earlier hand-written FE stages; hosted builds link a few of
+                  its files, and the stage_*.c stages compile only with
+                  SPFY_FE_HOSTED=OFF
     host_emu/     x86 interpreter that runs the FE DLL on every platform
     synth/        spfy_voice_t + per-call synth library
     sapi/         Windows SAPI 5 voice DLL (32-bit + 64-bit)
@@ -1466,8 +1517,8 @@ spfy/
     cli/          spfy_synth, spfy_dump_voice, replay tools, and others
   test/
     oracle/    221-entry en-US corpus + 100-entry es-MX and fr-CA corpora,
-               engine_ref/ answer-key WAVs, traces_master*/ per voice, and
-               master_spfy_parity.py, the gate
+               engine_ref/ answer-key WAVs (LFS), and master_spfy_parity.py,
+               the gate; traces_master*/ are maintainer-local, not in git
     diff/      WAV / per-cand-total diff utilities
     unit/      C unit tests
     ssml_translate_test.py  ssml_effect_test.py   SSML gates
@@ -1484,12 +1535,15 @@ spfy/
 | `spfy_dump_voice` | introspect a VIN/VDB/VCF (units, ccos, prsl, and so on) |
 | `spfy_dump_f0` | per-voice F0 byte distribution |
 | `spfy_f0_flatten` | flatten a WAV's F0 to a constant, for A/B listening |
-| `spfy_fe_text2tagged` | text to the FE's tagged output (`--pipe` for one line per stdin). Plain-text path only: it does not expand inline `\![...]` escapes, which `spfy_synth` handles itself |
 | `spfy_prosody_test` | exercise the contour model without synthesizing |
 | `spfy_pitch_shift` | A/B the TD-PSOLA pitch shifter on a WAV |
 | `spfy_time_stretch` | A/B the WSOLA time-stretch on a WAV |
 | `spfy_concat` | (legacy) concat oracle-chosen units without WSOLA |
 | `spfy_*_replay` | replay captured engine traces through the C port |
+
+`spfy_fe_text2tagged` is no longer built: it disagreed with the engine on
+48.7% of words. For the front end's tagged output, run `spfy_synth` with
+`SPFY_ETAGS_DUMP=1` (or `SPFY_FE_RAW_DUMP=1`).
 
 ---
 
@@ -1568,7 +1622,8 @@ document how the DLL behaves:
    and corrupted the full synth's frame, where gcc went ESP-relative. A single
    `ret` versus `ret N` tells the truth; verify against the disassembly.
 
-`SPFY_STRICT_FP` pins x87 80-bit semantics. Measured 2026-07-22: it is not
+`SPFY_STRICT_FP`, a CMake option (default ON, not an environment variable),
+pins x87 80-bit semantics. Measured 2026-07-22: it is not
 load-bearing. ARM matches bit-for-bit without it, because the selection path is
 integer and the audio path is IEEE-stable.
 
@@ -1583,9 +1638,8 @@ access-violates. The same hook ran clean on 1735 probes one day and crashed at
 512 the next.
 
 If hot-path data is needed, use Frida Stalker instead, which is slower but
-robust. Retired hot-path hooks are kept in `viz/frida_hooks/` behind DANGER
-banners; do not re-add them to `run_frida_capture.py`'s `HOOK_JS` map without a
-Stalker rewrite.
+robust. Retired hot-path hooks are kept in `viz/frida_hooks/`; do not re-add
+them to `run_frida_capture.py`'s `HOOK_JS` map without a Stalker rewrite.
 
 ---
 
@@ -1625,13 +1679,265 @@ The bugs that took the longest:
 
 ## See also
 
-* [SPEECHIFY_4_FINDINGS.md](SPEECHIFY_4_FINDINGS.md) - what differed between
-  Speechify 3 and 4, and what is deliberately not claimed
+* [SPEECHIFY_2_FINDINGS.md](SPEECHIFY_2_FINDINGS.md) - Speechify 2.1.5, the
+  engine NOAA Weather Radio ran, and what the Speechify 2 mode models are
+* [SPEECHIFY_4_FINDINGS.md](SPEECHIFY_4_FINDINGS.md) - the deprecated
+  Speechify 4 mode, kept for reference
+* [en-US/README.md](en-US/README.md) - every voice, its files, and using it
+  with spfy or the original engine
 * [spfy/gui/README.md](spfy/gui/README.md) - the desktop app
-* [AGENTS.md](AGENTS.md) - working rules for this repository
+* [viz/README.md](viz/README.md) - the visualizer and its tracers
+* [AGENTS.md](AGENTS.md) - project background for contributors and agents
 * [spfy/test/oracle/README.md](spfy/test/oracle/README.md) - oracle harness usage
 * [spfy/test/oracle/TRACE_SCHEMA.md](spfy/test/oracle/TRACE_SCHEMA.md) - JSONL trace format
 * [spfy/third_party/miniz/README.md](spfy/third_party/miniz/README.md) - why miniz is vendored
 * [installer/updates/pack_voices.py](installer/updates/pack_voices.py) - builds the voice zips and the `voices.json` catalog
-* [reveng/README_TECHNICAL.md](reveng/README_TECHNICAL.md) - format spec for VIN/VDB/VCF
-* [reveng/DLL_ANALYSIS.md](reveng/DLL_ANALYSIS.md) - engine pipeline + function maps
+* [reveng/voice_cloning/tombwe/README.md](reveng/voice_cloning/tombwe/README.md) - the model behind the 16 kHz banks
+* [reveng/README.md](reveng/README.md) - the reverse-engineering notes:
+  [FORMATS.md](reveng/FORMATS.md) (VIN/VDB/VCF), [ENGINE.md](reveng/ENGINE.md)
+  (selection, costs, WSOLA) and [HISTORY.md](reveng/HISTORY.md)
+
+---
+
+## Appendix: other environment variables
+
+Every other `SPFY_*` variable the engine, the SAPI DLLs and the tools read, one
+line each. None is a supported option: they exist for diagnosis and research,
+and research ones may be removed. Unset is the shipped behaviour unless a line
+says otherwise. A flag shown as `=1` is on when set to anything, `=0`
+included. `spfy/tools/check_env_doc.py`, run in CI, fails when a variable read
+in `spfy/src` is missing from this file, or when this file names one nothing
+reads.
+
+Variables read with plain `getenv()` rather than `spfy_env()` (the `SPFY_S215_*`
+weights, `SPFY_S215_THREADS`, `SPFY_GBDT_PLAIN`, `SPFY_FE_DUR_SCAN`,
+`SPFY_EMU_VERBOSE`, `SPFY_ESPLOG`, `SPFY_FE_RECOMP`, `SPFY_FE_RECOMP_TRACE`,
+`SPFY_FE_HOST_NO_ESPR`) are not seen by a SAPI DLL when the host sets them
+after it started.
+
+### Compile options, not environment variables
+
+- `SPFY_FE_HOSTED`: CMake option, default ON: the real front-end DLL through `src/host_emu`. OFF builds the in-house front end.
+- `SPFY_STRICT_FP`: CMake option, default ON: strict x87 80-bit floating point.
+- `SPFY_HAVE_UPDATE_CHECK`: compile definition on the `spfy_synth` and `spfy_synth_trace` targets: update check and voice install.
+- `SPFY_TRACE`: compile definition (`=1`) that makes `spfy_synth_trace`, the build with `--trace-stream`.
+- `SPFY_SYNTH_NO_MAIN`: compile definition that builds `spfy_synth.c` as a library (SAPI DLL, WASM).
+
+### Diagnostics
+
+All print to stderr unless a file is named.
+
+- `SPFY_ANCHOR_D_TRACE=1`: each anchor duration-tree walk (questions, mean, var, delta).
+- `SPFY_ANCHOR_COMP_UID=N`: cost components of anchors starting at unit N; narrows `SPFY_ANCHOR_D_TRACE` to that unit.
+- `SPFY_ANCHOR_STATE_DUMP=1`: one JSON line per word-anchor candidate with its state words.
+- `SPFY_ANCHOR_TC_DUMP_ALL=1`: one JSON line per anchor candidate: total, components or rejection reason.
+- `SPFY_DAG_FWD_DUMP=1` or `=<file>`: one JSON line per Viterbi cell: uid, pre-DP cost, best predecessor, forward cost.
+- `SPFY_DUMP_F0_CURVE=1`: the voice's F0 join-cost curve as one JSON line.
+- `SPFY_DUMP_TREE=1`: every slot-tree node (kind, parent, children, predecessors), per phrase.
+- `SPFY_FIT_SLOT_DUMP=<file>`: one line per half-phone slot: contexts, SP targets, tree means and variances, candidates.
+- `SPFY_FIT_TABLES_DUMP=<dir>`: at voice load, writes `ccos.f32`, `proscost.f32`, `units.bin` and `meta.txt` into `<dir>`.
+- `SPFY_HP_COMP_DUMP=1` or `=<file>`: cost components of every half-phone candidate scored (per-slot headers stay on stderr).
+- `SPFY_HP_COMP_UID=N`: detailed cost breakdown for unit N.
+- `SPFY_MULTI_DEBUG=1`: each phrase's word and phoneme counts.
+- `SPFY_PRSL_STATS=1`: at exit, how many slots each preselection back-off rung filled (CLI only).
+- `SPFY_PRUNE_DEBUG=1`: one JSON line per half-phone prune: pool size, kept, threshold, kept uids.
+- `SPFY_PSA_DEBUG=1`: word and syllable anchor chunk lookups and the candidates kept.
+- `SPFY_RATE_DUMP=1`: per unit, natural and rate-target durations (only while a rate tag is active).
+- `SPFY_SP_STATE_DUMP=1`: per half-phone syllable, word, accent and stress, before the SP passes.
+- `SPFY_TIMELINE_DUMP=1`: accent positions and the half-phone to output-sample timeline (prosody stage only).
+- `SPFY_VOICING_DUMP=1`: the voicing table, one entry per half-phone class.
+- `SPFY_WSOLA_FRAME_TRACE=1`: one line per time-scaled WSOLA frame (only while rate is armed).
+- `SPFY_ETAGS_DUMP=1`: every utterance's text after SSML and tag resolution, plus the tagged stream on the inline-SPR / `<pron>` path. Replaces the retired `spfy_fe_text2tagged`.
+- `SPFY_FE_RAW_DUMP=1`: the front-end DLL's tagged output for the raw text.
+- `SPFY_FE_HOST_DEBUG=1`: parsed front-end words and phonemes (duration, stress, accent) and slot counts.
+- `SPFY_FE_DUR_MODEL=1`: each phrase's lead, trail and inline pause targets from the front end's clock.
+- `SPFY_FE_DUR_SCAN=1`: scan the emulated front end's memory for duration-shaped floats.
+- `SPFY_FE_DUR_FIND=<ms>`: with `SPFY_FE_DUR_SCAN`, count memory values equal to `<ms>`.
+- `SPFY_FE_DUR_LIST=1`: with `SPFY_FE_DUR_SCAN`, list every duration-shaped value found.
+- `SPFY_EMU_VERBOSE=1`: a line when the front-end DLL boots and one per guest `exit()`.
+- `SPFY_ESPLOG=1`: stack-pointer change around each emulated Win32 import call.
+- `SPFY_FE_RECOMP_TRACE=<file>`: append the address of each front-end function called with no recompiled version.
+
+### Speechify 2 mode internals
+
+Weights of the learned selector; each only matters while a `.s215` model is speaking:
+
+- `SPFY_S215_W=name=W,...`: override named model weights (`wE bL wU jtb jtc cw wP wJ wT wLow wLowFree wLowVoiced wF wFree f0Gain`), e.g. `cw=0.3,wF=1.2`.
+- `SPFY_S215_SWAP=<file>`: `slot unit` lines replace the selector's pick at those half-phones.
+- `SPFY_S215_F0_GAIN=W`: multiply the pitch targets' distance from the voice's mean pitch (default: the model's).
+- `SPFY_S215_WF=W`: weight on the distance to the learned pitch, voicing and length targets (default: the model's; 0 also means the model's).
+- `SPFY_S215_WF_FREE=N`: with `SPFY_S215_WF`, target distance up to N is free.
+- `SPFY_S215_WLOW=W`: cost for voiced units pitched below their target (default: the model's).
+- `SPFY_S215_WLOW_END=N`: no below-target cost in a phrase's last N phones.
+- `SPFY_S215_WLOW_FREE=N`: with `SPFY_S215_WLOW`, below-target error up to N is free.
+- `SPFY_S215_WLOW_VOICED=N`: with `SPFY_S215_WLOW`, skip pitch costs where the voicing target is under N.
+- `SPFY_GBDT_PLAIN=1`: score the model's trees one row at a time; same numbers, slower.
+
+Dumps, which need the mode and a model:
+
+- `SPFY_S215_DUMP=<file>`: append a `slot unit` line per half-phone the selector picked (-1 = stock search).
+- `SPFY_S215_DUMP_CANDS=<file>`: append every candidate per slot with its landing, unit and stay scores.
+- `SPFY_S215_DUMP_TG=<file>`: append each half-phone's pick, its learned targets and the chosen unit's values.
+- `SPFY_S2R_DUMP=1`: the text after the `.s2r` phrase rules rewrote it.
+
+Retired rule tables, read only while the mode is on and no model is live:
+
+- `SPFY_S2M_PINS=<file>`: `word prev next uid...` rows pin a word's half-phones to units.
+- `SPFY_S2M_STEER=<file>`: `word prev next [=] ±uid` rows add units to, or remove them from, a word's pools.
+- `SPFY_S2M_PROSODY=<file>`: `word prev next rate hz...` rows set a word's pitch targets and duration factor.
+- `SPFY_S2M_APAT=<file>`: lay recorded audio patches (APT1 file) over words in matching context.
+- `SPFY_S2M_APAT_OVERLAY=0`: splice those patches in place of the span instead of crossfading over it.
+- `SPFY_S2M_APAT_DUMP=1`: patch context matches and where each patch lands.
+- `SPFY_S2M_CTX=1`: each word's context and the pin row it matched.
+
+### Reverts and legacy A/B switches
+
+Each restores an older or less faithful behaviour, or switches off part of the
+engine path, and breaks parity when set:
+
+- `SPFY_ANCHOR_STRICT_SPAN=1`: drop anchor candidates whose unit span differs from the anchor's half-phone count.
+- `SPFY_ANCHOR_RELAX_SPAN_OFF=1`: exempt the word-anchor pass from `SPFY_ANCHOR_STRICT_SPAN`; nothing on its own.
+- `SPFY_ANCHOR_NO_FH_GATE=1`: advance the anchor target index on every unit, not only first-half units.
+- `SPFY_D_IDX_UIDX=1`: index anchor duration targets per unit instead of by the engine's target index.
+- `SPFY_F0_IDX_UIDX=1`: index anchor F0 targets per unit instead of by the engine's target index.
+- `SPFY_DP_ARRAY_ORDER=1`: walk candidates in array order instead of the engine's per-slot shell sort.
+- `SPFY_DP_LONG_FWD=1`: keep forward costs in long double instead of the engine's float.
+- `SPFY_INLINE_PAU_CEIL_MS=1`: size inline `\!pN` pause units as ceil(N/2) ms instead of the front end's clock.
+- `SPFY_INLINE_PAU_LEGACY=1`: split the phrase at `\!pN` and inject silence instead of one inline pause unit.
+- `SPFY_FE_INLINE_PAU_LEGACY=1`: drop a mid-utterance front-end pause (a phone number's digit-group pause, say).
+- `SPFY_NO_DUR_CLAMP=1`: let a unit run past the end of its recording, zero-filled.
+- `SPFY_PAU_SHRINK_ALL=1`: shrink a pause across the whole buffer, padding included.
+- `SPFY_RATE_NAT_LEGACY=1`: use the raw unsigned `dur_like` as each unit's natural length in the rate plan.
+- `SPFY_RUN_LEGACY=1`: group units into runs without the `flag_b` test.
+- `SPFY_FE_HOST_NO_EL_COLLAPSE=1`: keep an unstressed vowel plus `l` instead of syllabic `el` (only where C-side refinement runs).
+- `SPFY_FE_HOST_NO_ESPR=1`: turn off the front end's ESPR mode, so C-side refinement makes the reductions.
+- `SPFY_FE_HOST_NO_PHONEME_REFINE=1`: skip the post-parse phoneme refinement passes.
+- `SPFY_FE_HOST_PHRASE_MERGE=1`: tag every word as phrase 0, merging the front end's utterances into one phrase.
+- `SPFY_FE_RECOMP=0`: run the emulated front end fully interpreted instead of through its recompiled functions. Same output, slower.
+- `SPFY_NO_PSA=1`: no word or syllable anchors; half-phone units only.
+- `SPFY_NO_SENTENCE_IDX_PARA=1`: pass sentence index 0 to the SP targets.
+- `SPFY_NO_SILENCE_CART=1`: skip the duration and pitch tree lookups for pause slots.
+- `SPFY_NO_V100005_CTX4=1`: on version-100005 voices, use the stored unit contexts as ccos columns.
+- `SPFY_NO_F0_CURVE=1`: drop the F0-histogram curve term from the join cost.
+- `SPFY_PROSODY_SOFT_ST=0`: hard semitone clamp instead of soft limiting in the prosody stage.
+
+Numeric overrides of engine values (unset = the engine's value):
+
+- `SPFY_ANCHOR_Q8=N`: force tree question 8 (word in phrase) in anchor duration walks.
+- `SPFY_SP_FLAG88=N`: override the voice's `ACCENT_PHRASE_SINGLE` flag in SP targets.
+- `SPFY_VOICE_D4_FLAG=N`: set the voice-config flag that picks the word-in-phrase SP codes (default 0).
+- `SPFY_WSOLA_OLA=N`: the WSOLA window W in samples (80 at 8 kHz, 160 at 16 kHz).
+- `SPFY_WSOLA_LAG_STEP=N`: lag-search stride in samples (W/40); `=1` is the dense search.
+
+Only on the legacy WSOLA path (`SPFY_WSOLA_LEGACY=1`) and for inserted silence:
+
+- `SPFY_WSOLA_LAG=N`: largest lag searched at a join (default W).
+- `SPFY_WSOLA_LAG_RAW=1`: raw dot product instead of normalised correlation.
+- `SPFY_WSOLA_HANN=1`: Hann crossfade instead of linear.
+- `SPFY_WSOLA_KEEP_NOMINAL=1`: emit the full span without subtracting the lag.
+- `SPFY_WSOLA_NO_HOP=1`: drop the +W/2 hop from each unit's length.
+- `SPFY_WSOLA_ENERGY_NORM=1`: scale the incoming chunk to the tail's energy; `SPFY_WSOLA_NO_ENERGY_NORM=1` cancels it.
+- `SPFY_WSOLA_PSOLA=1`: two-pitch-period overlap at voiced joins; `SPFY_WSOLA_NO_PSOLA=1` is the default already.
+- `SPFY_WSOLA_LOW_NCC=X`: correlation below which a join gets a 2 ms micro-fade (0.2; <= -1 disables).
+- `SPFY_WSOLA_TAIL_KEEP=N`: samples held back as the crossfade tail (default and minimum W).
+
+### Research knobs
+
+Not engine behaviour; each changes output when set:
+
+- `SPFY_HP_SORT_UID_ASC=1`: break equal-cost half-phone ties by ascending uid.
+- `SPFY_D_IDX_ALL_TYPES=1`: use the engine target index for anchor duration cost on every anchor type (matches the decompile, scores worse).
+- `SPFY_DP_F0_CONT=W`: join cost of W per semitone of true-F0 step (needs `SPFY_PROSODY_PM`); the next six need it.
+- `SPFY_DP_F0_DEAD=N`: steps within N semitones of the slope are free (1.0).
+- `SPFY_DP_F0_UP=N`: multiply the cost of upward steps (1).
+- `SPFY_DP_F0_BREAK=N`: cost on joins between voiced and unvoiced units.
+- `SPFY_DP_F0_SLOPE=N`: the expected step per join, in semitones.
+- `SPFY_DP_F0_SCOPE=0|1|2`: which joins it prices: all, non-continuations (default), hash misses.
+- `SPFY_DP_F0_SEAM=N`: flat cost on every join that is not a same-recording continuation.
+- `SPFY_DURT_SCALE=N`: scale the duration-tree target (0.1..5).
+- `SPFY_EXTEND_SELECTIONS=N`: add up to N same-recording continuations to each pool, as Festival's clunits does.
+- `SPFY_EXTEND_TC=min|score`: target cost of those added units (default zero).
+- `SPFY_PRSL_MODE=1side|centre`: start preselection back-off at the one-sided or centre-only key.
+- `SPFY_FIT_CCOS=<file>`: replace the context-cost tables with raw floats from the file.
+- `SPFY_FIT_PROSCOST=<file>`: replace the five prosodic-position cost matrices.
+- `SPFY_FIT_UNIT_BIAS=<file>`: add a per-unit bias to each unit's target cost.
+- `SPFY_JOIN_EDGE=<file>`: price hash-miss joins by a live edge-frame distance (cache from `spfy_edge_cache`).
+- `SPFY_USE_EDGEFRAMES=<file>`: price every non-adjacent join from edge frames, plus the F0-edge curve.
+- `SPFY_JOIN_EDGE_ALL=1`: price hash hits by edge frames too.
+- `SPFY_JOIN_EDGE_K=N`: scale the edge-frame cost (1).
+- `SPFY_JOIN_KIND=<floats>`: join prices per join kind (12, 16 or 20 comma-separated values).
+- `SPFY_JOIN_W_APPLY=1`: hash-hit joins cost `JOIN_COST_WEIGHT` x cell + `JOIN_COST_OFFSET`.
+- `SPFY_JOIN_W=W`: that weight (default: the VCF's, else 0.25).
+- `SPFY_JOIN_OFF=N`: that offset (default: the VCF's, else 0.2).
+- `SPFY_MISSING_JOIN=N`: the cost of a join missing from the hash (1000).
+- `SPFY_POW_CONT_W=W`: join cost on the energy step across each join.
+- `SPFY_POW_CONT_DEAD=N`: energy steps within N are free.
+- `SPFY_POW_TGT_W=W`: target cost on unit energy against the voice's `mean` chunk.
+- `SPFY_POW_TGT_A=N`: slope of that energy calibration (0.9813).
+- `SPFY_POW_TGT_B=N`: intercept of that energy calibration (-3.0232).
+- `SPFY_PROSODY_REALIZE=1`: shift boundary-tone syllables' selection F0 target by their tone.
+- `SPFY_PROSODY_BT_GAIN=N`: scale that shift (1).
+- `SPFY_PROSODY_GROUP_DAMP=N`: prosody stage: scale non-head accents in an accent group (0..1, default 1).
+- `SPFY_PROSODY_GROUP_HEAD=1`: prosody stage: the group's first accent is its head, not its last.
+- `SPFY_PROSODY_GROUP_MS=N`: prosody stage: accents closer than N ms form a group (250).
+- `SPFY_PROSODY_WORD_RAMP_MS=N`: prosody stage: blend width of per-word pitch offsets (40).
+- `SPFY_PROSODY_NAT_MIN_HZ=N`, `SPFY_PROSODY_NAT_MAX_HZ=N`: prosody stage: leave marks outside N Hz unwarped (50, 400).
+- `SPFY_PROSODY_RESELECT_ALL=1`: re-selection may swap units on every voiced slot.
+- `SPFY_PROSODY_RESELECT_CTX=0|1|2`: re-selection context match: none, neighbour (default), both.
+- `SPFY_PROSODY_RESELECT_GAIN=N`: smallest F0 gain in semitones a swap must deliver (0.8).
+- `SPFY_PROSODY_WORD_PITCH_NOSEL=1`: keep per-word pitch tags out of the selection F0 target.
+- `SPFY_SPFY4_ACCTYPE_GAIN=N`: shift the selection F0 target by accent type x N semitones (0..3).
+- `SPFY_SPFY4_DEACCENT=1|first`: remove each phrase's accents but the first and last (`first`: but the first).
+- `SPFY_SPFY4_DEACCENT_BIAS=N`: accent-type value written on deaccented syllables (-4).
+- `SPFY_SPFY4_F0_RANGE=N`: scale selection F0 targets' distance from `SPFY_SPFY4_F0_BASE` (1).
+- `SPFY_SPFY4_F0_BASE=N`: the pivot for that, in Hz (120).
+- `SPFY_SPFY4_F0_FLATTEN=N`: rewrite the output WAV with F0 compressed toward the base by N (CLI only).
+- `SPFY_SPFY4_F0_FLATTEN_BASE=N`: the pivot for that, in Hz (120).
+- `SPFY_FINAL_F0_W=W`: multiply the F0 target cost of phrase-final syllables (1).
+- `SPFY_W_F0_MISS=W`: flat F0 cost for units with no stored F0 (5.0).
+- `SPFY_PIN_FILE=<file>`: `phrase slot uid` lines reduce those slots' pools to one unit.
+- `SPFY_TARGET_ORACLE_FILE=<file>`: `phrase slot uid` lines replace those slots' targets with that unit's own values.
+- `SPFY_TARGET_ORACLE_WHAT=dfs`: which of those targets apply: duration, F0, prosodic position (default `df`).
+- `SPFY_TGT_MS_FILE=<file>`: `label ms` lines override each unit's WSOLA duration target (rate tags only).
+- `SPFY_TAGGED_FILE=<file>`: synthesize from a tagged front-end output file, skipping the front end.
+- `SPFY_VCF_SET=KEY=val;...`: override voice-config keys at every lookup.
+- `SPFY_FE_INTERNAL=1`: use the in-house C front end instead of the DLL (about 91% faithful).
+
+### In-house front end only
+
+Read only by `src/fe/stage_*.c`, which builds only with `SPFY_FE_HOSTED=OFF`
+and only into the `spfy_fe_test` and `spfy_fe_synth` tools:
+
+- `SPFY_NO_APOSTROPHE_GLUE=1`: end the word at an apostrophe between letters.
+- `SPFY_NO_COMPOUND_DECOMP=1`: do not split unknown long words into two dictionary halves.
+- `SPFY_NO_DICT_SYL_CAP=1`: do not cap syllables at the dictionary pronunciation's vowel count.
+- `SPFY_NO_INTONATION_BREAK=1`: no clause-boundary breaks in long phrases.
+- `SPFY_NO_LTS_REDUCTIONS=1`: no function-word reduction or flapping after letter-to-sound.
+- `SPFY_NO_PHON_COMPACT=1`: keep deleted phoneme tokens.
+- `SPFY_NO_PICK_STRESS=1`: leave every syllable unstressed.
+
+### Tool-only
+
+Read by research and replay programs, never by `spfy_synth`:
+
+- `SPFY_BG_DEBUG=1` (`spfy_build_graph_replay`): front-end trace parse diagnostics.
+- `SPFY_SP_DEBUG=1` (`spfy_build_graph_replay`): each utterance's SP target table.
+- `SPFY_CCOS_ROW=N` (`spfy_dump_voice --ccos`): print row N only.
+- `SPFY_DUMP_ALL_VCF=1` (`spfy_dump_voice`): list every VCF parameter.
+- `SPFY_DAG_JOIN_TRACE=1` (`spfy_viterbi_replay`): each hash-miss gate firing and its join cost.
+- `SPFY_DUMP_CAND_TOTALS=1` (`spfy_viterbi_replay`): every candidate's total target cost.
+- `SPFY_DUMP_COMPONENTS=1` (`spfy_viterbi_replay`): every candidate's cost components.
+- `SPFY_LEGACY_VIT=1` (`spfy_viterbi_replay`): the old linear Viterbi.
+- `SPFY_TRACE_CAND=utt:slot:uid` (`spfy_viterbi_replay`): full breakdown of one candidate.
+- `SPFY_VR_JSONL_OUT=<file>` (`spfy_viterbi_replay`): one JSON record per phrase with its uid match.
+- `SPFY_VR_ID=<id>`, `SPFY_VR_MODE=<mode>` (`spfy_viterbi_replay`): labels written into those records.
+- `SPFY_JOIN_MISS=W` (`spfy_viterbi_replay`, `spfy_synth_replay`): cost of a join missing from the hash (1000).
+- `SPFY_SAME_REC_COST=W` (`spfy_viterbi_replay`, `spfy_synth_replay`): join cost between consecutive units of one recording (0).
+- `SPFY_DEBUG_POSTINGS=1` (`spfy_anchor_replay`): syllable chunk postings for one span.
+- `SPFY_ONLY_TEXT=<substring>` (`spfy_anchor_replay`): replay only matching trace files.
+- `SPFY_EG_HASH_SCAN=lo:hi:curr` (`spfy_engine_graph_replay`): print those join-hash lookups and exit.
+- `SPFY_HP_DBG=1` (`spfy_hp_score_test`): duration and voicing diagnostics and the first mismatches.
+- `SPFY_TEXT=<id>` (`spfy_hp_score_test`): which captured text to score (`text_002`).
+- `SPFY_VB_DUR_DUMP=1` (`spfy_vb_build`): the full per-phone duration gate table.
+- `SPFY_WGN_Q8=N` (`spfy_vb_wagon`): wagon feature 8, 3 = syllable in word, else word in phrase.
+- `SPFY_RFX_TRACE=1` (`spfy/tools/ratefx`): each frame's copy or resync decision.

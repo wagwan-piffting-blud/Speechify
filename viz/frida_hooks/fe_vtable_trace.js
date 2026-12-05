@@ -11,7 +11,7 @@
  *
  * The 49-slot vtable lives at .rdata VA 0x08395980 (image base
  * 0x07dd0000, ASLR off). Each slot dispatches to a thin wrapper at
- * VA 0x0836cXXX / 0x0836dXXX (see host/vtable_inventory.md). We hook
+ * VA 0x0836cXXX / 0x0836dXXX (see spfy/src/host_emu/PROTOCOL.md). We hook
  * every wrapper on entry + leave.
  *
  * Object layout (verified):
@@ -32,8 +32,8 @@
 
 var IMAGE_BASE_EXPECTED = ptr('0x07dd0000');
 
-/* Slot # → { va, name, user_args }. Generated from
- * host/vtable_inventory.md. user_args excludes `this`. */
+/* Slot # → { va, name, user_args }. Generated from the vtable inventory, now
+ * in spfy/src/host_emu/PROTOCOL.md. user_args excludes `this`. */
 var SLOTS = [
     { slot:  0, va: '0x0836ca90', name: 'QueryInterface',     u: 2 },
     { slot:  1, va: '0x0836cac0', name: 'AddRef',             u: 0 },

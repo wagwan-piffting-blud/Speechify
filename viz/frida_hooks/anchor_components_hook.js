@@ -7,7 +7,7 @@
  * drill-down: engine pre_dp=8.475, ours=5.416, CCOS bit-exact at
  * 3.4386, so the 3.06 gap lives in FLAG+SP+D+F0 collectively.
  *
- * Engine sequence inside FUN_08e8ce60 (per RESUME.md attack plan):
+ * Engine sequence inside FUN_08e8ce60:
  *   1. CCOS  via FUN_08e8adc0   -> cost_array_out[k]; caller stores
  *                                  cand[k].tc = ccos
  *   2. FLAG  inline             -> cand[k].tc += (int)(sum_b17 *

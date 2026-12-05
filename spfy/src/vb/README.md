@@ -1,165 +1,131 @@
-# Voice builder spine
+# Voice builder
 
-Seven stages, derived from Festival's clunits build as it maps onto the shipped
-VIN chunks. Evidence and derivation: `reveng/README_TECHNICAL.md`, section
-"Festival 1.4.2/1.4.3 provenance sweep".
+Builds a Speechify 3.0.5 voice (`.vin`, `.vdb`, `.vcf`) from recordings. Seven
+stages, derived from Festival's clunits build as it maps onto the shipped VIN
+chunks; evidence in `reveng/ENGINE.md`, section "Festival and Flite
+lineage". The stage contract is `vb.h`.
 
-The interface is `vb.h`. Nothing is implemented yet - this directory currently
-defines the contract and records what already exists in Python, so the port has
-a target and the gaps are visible rather than discovered halfway through.
+None of this is linked into `spfy_synth`; the builder has no effect on
+synthesis or on byte-identity with the vendor engine.
 
-## Why a spine at all
+## What is built
 
-There are 382 Python tools in `reveng/spfy4/tools/`, and the *build path*
-through them is about 2,500 lines (`vb_build1.py` 1,485, `vb_vin.py` 297,
-`vb_vinpatch.py` 300, `vb_corpus.py` 239, `vb_select.py` 164). The rest are
-instruments and should stay in Python.
+`spfy_vb` (static library, `CMakeLists.txt` here):
 
-The friction is not the language. It is that the build has no declared stage
-order, so every tool re-derives what it needs and no tool can say what it
-depends on. Festival's `do_all` is that declaration, and SpeechWorks demonstrably
-worked from it.
+| file | role |
+|---|---|
+| `vb_io.c` | containers (RIFF read/write, cipher), audio, TextGrid, FE tagged text, `.seg`, `.sp` |
+| `vb_chunk.c` | chunk encoders: `feat`, `unit`, `prsl`, `ckls`, `cklx`, `mean`, `indx`, `vers`, `hist`, ... |
+| `vb_corpus.c` | S1 corpus; the `--no-template` containers |
+| `vb_stages.c` | S3 norm, S4 join, S6 `durt` / `f0tr` / `hist` |
+| `vb_wagon.c` | CART growing, ported from Festival's `wagon` |
+| `join_cost.c`, `edge_frames.c` | the S4 join cost recovered from `SWIttsUSel.dll`, and the per-unit edge frames it reads |
+| `vb_vcf.c` | `.vcf` and sidecar XML writer |
+| `vb_lang_enus.c`, `vb_vcf_enus.c` | generated en-US tables (regenerate with `reveng/spfy4/tools/voicebuild/vb_genlang.py` / `vb_genvcf.py`) |
+| `../usel/hash_build.c` | the S4 table packer (here, not in `spfy_usel`, so it can use OpenMP without touching the engine) |
 
-## Stage → chunk → what exists today
+Tools (`spfy/src/cli/CMakeLists.txt`, built by every normal build):
 
-| # | Stage | Festival origin | Chunks | Bytes (tom) | Today | Status |
-|---|-------|-----------------|--------|-------------|-------|--------|
-| S1 | CORPUS | `db_utts_load` + `find_same_types` + `name_units` | `ckls` `cklx` | 394 K + 81 K | `vb_corpus` `vb_render` `vb_relabel` `vb_ckls` `vb_build1` | **generates** |
-| S2 | FEATURES | `acost:dump_features` | `feat` | 134 K | `vb_build1` `vb_f0` | **generates** |
-| S3 | NORM | `utts_load_coeffs` + EST `meansd()` | `mean` | 2.9 K | `vb_mean` ("confirm, then generate") | **generates** |
-| S4 | JOIN | `acost:build_disttabs` | `hash` | **22.1 M** | `hash_build.c` · `spfy_vb_hashgen` · `spfy_hash_roundtrip` · `vb_hashio` `vb_hash_apply` | **generates** |
-| S5 | PRESEL | *replaces* `acost:find_clusters` | `prsl` | 4.97 M | `vb_prslbuild` ("vendors' admission rule") | **generates** |
-| S6 | TREES | `acost:collect_trees` (wagon) | `durt` `f0tr` `ccos` `hist` | 31.9 K + 2.4 K + 1.63 M + 424 B | `vb_trees_apply` (leaves only) · `vb_ctxcost` (derives meaning) | ⚠ **partial** |
-| S7 | PACK | `acost:save_catalogue` + container | `unit` `vers` `cnts` + `.vdb` `.vcf` | 4.92 M | `vb_build1` `vb_vin` `vb_vinpatch` `vb_compact` | **generates** |
+| tool | does |
+|---|---|
+| `spfy_vb_build` | the builder: corpus to `.vin`/`.vdb`/`.vcf`, all stages in order |
+| `spfy_vb_wagon` | `durt` / `f0tr`: `--roundtrip` a vendor chunk byte-identically, `--grow` and score held-out RMSE against the vendor's own tree |
+| `spfy_vb_ccos` | `ccos` from a voice's audio: `--compare` against the table in the VIN, `--out-vin` writes a VIN with the generated table spliced in |
+| `spfy_vb_patch` | write fitted `ccos` values or unit context costs into a copy of a VIN |
+| `spfy_vb_verify` | structural and cross-chunk checks of a VIN/VDB pair (run it on a vendor voice first) |
+| `spfy_vb_hashgen` | rebuild `hash` with substituted costs over a fixed domain (`vendor`, `const`, `mfcc`, ...), to price a cost in changed picks |
+| `spfy_vb_jcfit` | per-pair correlation of a candidate spectral representation against the vendor's cached join costs |
+| `spfy_vb_joincost` | join-cost distribution (scale) against the vendor's |
+| `spfy_vb_domaudit` | whether `hash` is a K-best cut of the adjacency relation or all of it |
 
-## Implemented so far
+Also on `spfy_vb`: `spfy_hash_roundtrip` (the S4 acceptance gate: rebuild a
+voice's own `hash`, compare semantically and byte for byte), `spfy_hash_pack`
+(pack pruned pairs) and `spfy_edge_cache` (edge frames for `SPFY_JOIN_EDGE`).
 
-- `join_cost.{c,h}` - the S4 join cost, ported from the shipped `edgeFrames`
-  scorer in `SWIttsUSel.dll`. Kernel, inverse-SD weight derivation, 3-point
-  boundary distance with the seam doubled, the affine map, and the hard-zero
-  rule for natural continuations. Covered by four tests in
-  `test/unit/test_common.c` that pin the vendor-specific behaviours rather than
-  generic distance behaviour.
-- `../usel/hash_build.{c,h}` + `spfy_hash_roundtrip` - packing and the S4
-  acceptance gate.
-- `../common/riff_write.{c,h}` + `spfy_riff_roundtrip` - the container writer,
-  byte-identical on four vendor containers.
+The Python tools the C replaced, and the diagnostics that stay in Python, are
+in `reveng/spfy4/tools/voicebuild/`. `spfy_vb_build` replaces `vb_build1.py`,
+`vb_mean_apply.py`, `vb_trees_apply.py`, `vb_poolcap.py`, `vb_hash_cost` /
+`vb_hash_pack` and `vb_hash_apply.py`.
 
-- `edge_frames.{c,h}` - builds the two frames per unit out of the VDB: dim 0
-  from the unit record's `f0_start`/`f0_end`, dim 1 dead, dims 2–13 as 12 MFCC.
-  31 of jill's 185,475 units fail to resolve (0.02%).
-- `spfy_vb_joincost` - calibration harness. On jill the derived weights come out
-  at exactly `1/(2*dim-4)` and the cost shape matches the vendor to **4%** on
-  `p99/p50`; scale is a free gauge carried by `spfy_jc_t.raw_scale`.
+## Stages
 
-**S4 is generative, and the formula is fully derived** - the 3-point
-combination was resolved by tracking ESP through `FUN_08e8d3a0`: it is
+`spfy_vb_build` runs them as S1, S2, S7 container, S3, S6, S5, S4. The order
+matters: applying `mean` and `durt` on top of an already-built join table gave
+56.4% ASR word error against 18.9% in the right order, with every structural
+check looking the same.
+
+| # | Stage | Festival origin | Chunks | Bytes (tom) | Built by | Status |
+|---|-------|-----------------|--------|-------------|----------|--------|
+| S1 | CORPUS | `db_utts_load` + `find_same_types` + `name_units` | `ckls` `cklx` | 394 K + 81 K | `vb_corpus.c` | generates |
+| S2 | FEATURES | `acost:dump_features` | `feat` | 134 K | `vb_chunk.c` | generates |
+| S3 | NORM | `utts_load_coeffs` + EST `meansd()` | `mean` | 2.9 K | `vb_stages.c` | generates |
+| S4 | JOIN | `acost:build_disttabs` | `hash` | 22.1 M | `vb_stages.c`, `hash_build.c` | generates |
+| S5 | PRESEL | replaces `acost:find_clusters` | `prsl` | 4.97 M | `vb_chunk.c` | generates |
+| S6 | TREES | `acost:collect_trees` (wagon) | `durt` `f0tr` `ccos` `hist` | 31.9 K + 2.4 K + 1.63 M + 424 B | `vb_wagon.c`, `vb_stages.c` | partial: `ccos` |
+| S7 | PACK | `acost:save_catalogue` + container | `unit` `vers` `cnts` + `.vdb` `.vcf` | 4.92 M | `vb_chunk.c`, `vb_io.c`, `vb_vcf.c` | generates |
+
+Specs: [`SPEC_S2_feat.md`](../../../reveng/spfy4/SPEC_S2_feat.md) (the feature
+registry; `feat` is the schema, the per-unit rows live in `unit`) and
+[`SPEC_S4_hash.md`](../../../reveng/spfy4/SPEC_S4_hash.md) (the join-cost
+table: format, domain, packing, cost).
+
+## S6: what is ours and what is not
+
+- `durt` and `f0tr` are grown from our corpus by `vb_wagon.c`, over a question
+  inventory we generate (it contains every question tom and jill ask; checked
+  by `spfy_vb_wagon --check-ques`). This is the default since 2026-08-21;
+  `--donor-trees` instead keeps the template's topology, questions and
+  variances and recomputes only the leaf means.
+- `hist` is written; under the default `--f0 absent` the inventory has no F0,
+  so its curve is flat.
+- `ccos` is not generated by `spfy_vb_build`. It ships the template's table
+  (byte-identical to the template's), or an all-zero table under
+  `--no-template`. `spfy_vb_ccos` can generate one and splice it in
+  (`--out-vin`; `--out` writes the raw per-(class, slot) tables), but its estimator
+  reproduces a vendor's own table at only r = 0.146 against a split-half
+  ceiling of 0.82, so it is an experiment, not the S6 writer. That is the
+  remaining gap: 1.6 MB of target cost describing the template's speaker.
+
+## S4 notes
+
+The join cost is fully derived: from `FUN_08e8d3a0` it is
 `kernel(end(L),end(R-1)) + 2*kernel(end(L),start(R)) + kernel(start(L+1),start(R))`,
-a **sum**, with no scaling anywhere in the function.
-
-⛔ The claim that byte-identity is "unreachable for `hash` for informational
-reasons" is **RETRACTED** (2026-08-16). It reasoned about the reader; `hash` is
-1.71 M measurements of the vendor's own metric, and once the 3-point
-combination is known, recovering the spectral representation is a well-posed
-least-squares problem - one quadratic form, 352 unknowns against 1,711,648
-observations. It is fitted, not guessed, by `spfy_vb_jcfit`:
+a sum with no scaling. The spectral representation behind it is fitted, not
+guessed, by `spfy_vb_jcfit` (one quadratic form, 352 unknowns against
+1,711,648 cached pairs):
 
 ```
-hand-picked 12 MFCC, per pair       0.379      <- what "shape agrees to 4%" hid
+hand-picked 12 MFCC, per pair       0.379
 fitted quadratic form, held out     0.562
 same form on a voice never fitted   0.547      <- jill -> tom
 CEILING control (known M)           1.0000     FLOOR control (shuffled) 0.0004
 ```
 
-The fit also corroborates `FUN_08e8d3a0` from data the disassembly never saw:
-with edge-anchored frames the 3-point form beats seam-only by +0.107, and with
-centre-anchored frames - where `end(R-1)` and `start(R)` are literally the same
-frame - it does not, exactly as the degeneracy predicts. Byte-identity is still
-not demonstrated, but the gap is bounded on every axis tested and is **not**
-explained by our holding u-law audio. See `SPEC_S4_hash.md`.
+Byte-identity of `hash` is not demonstrated. The metric matters: over 6,070
+slots, units picked differently from the vendor's table were 0.00% with the
+vendor's own costs (control), 17.07% with no cost at all, 21.22% with a
+scale-calibrated MFCC guess and 27.02% with shuffled costs. A guessed metric
+below a per-pair r of about 0.67 is worse than a constant.
 
-⛔⛔ **AND THE COST MATTERS MORE THAN THIS FILE USED TO SAY.** The guidance
-"selection is insensitive to the exact metric, calibrate the distribution
-instead" is **REFUTED**. Measured in the only currency that counts - units the
-engine actually picks differently, over 6,070 slots:
+`spfy_vb_hashgen --fix-domain` removes a packer defect found on the first voice
+we built: unwritten cells read back as key 0, a valid `uid_right`, which gave
+196,850 left units a free join into one unit. The vendor invariant
+`cost == 0 ⟺ r == l+1` identifies them without a heuristic.
 
-```
-vendor (no-op control)   0.00%     0 differing slots, 15/15 byte-identical
-const  (no cost at all) 17.07%
-mfcc   (scale-calibrated guess) 21.22%     <- WORSE than having no cost
-shuffle (actively wrong) 27.02%
-```
+Still open in S4: generating the domain from `prsl` and adjacency rather than
+recovering it from an existing table, and fill density (58% against the
+vendors' 67-72%).
 
-Break-even against a flat constant sits at per-pair **r ≈ 0.67**. A guessed
-metric below that is worse than shipping no metric. The old advice survived
-because Exp 65 reported "byte-identical output" from a harness that was never
-shown able to detect a change.
+## Rules
 
-## Stage specs
-
-- [`SPEC_S2_feat.md`](SPEC_S2_feat.md) - the feature registry. `feat` is the
-  *schema* (wagon's `.desc`), not the per-unit rows; those live in `unit`.
-- [`SPEC_S4_hash.md`](SPEC_S4_hash.md) - the join-cost table. Format closed and
-  verified against jill.vin; generation decomposed into domain / packing / cost.
-
-## S4 has been run on a voice of ours
-
-`spfy_vb_hashgen --fix-domain --rows-units --mode const` over **donnart**, the
-first application of any of this to a voice we built. It found a defect the
-Python packer had been shipping silently: `vb_hash_pack.c` leaves its cell array
-uninitialised, an unwritten cell reads back as key **0** - a valid `uid_right` -
-and the ones landing inside row 0's window **resolve**, handing 196,850 left
-units a free join into one specific unit. A further 5.10 M live cells (38.9 MB)
-were unreachable by any lookup. Both vendors carry zero of either, which is the
-control.
-
-The vendor invariant `cost == 0 ⟺ r == l+1` removes them with no heuristic:
-`uid_right == 0` cannot be a continuation, so every zero-cost non-adjacent pair
-is definitionally not a pair. `--fix-domain` drops those and adds back every
-genuine continuation from the engine's own same-rec test.
-
-```
-                    hash      n_cells     fill   S4 gate         slots moved
-donnart           78.7 MB   9,668,472   43.7%   SEMANTIC FAIL         -
-donnafix          60.7 MB   7,417,121   58.3%   SEMANTIC PASS    267 (3.16%)
-donnas4           60.7 MB   7,417,121   58.3%   SEMANTIC PASS  1,011 (11.96%)
-```
-
-Container **100.5 MB → 82.4 MB**. `donnafix` fixes only the domain; `donnas4`
-also ships the constant this spec recommends. Not yet judged by ear.
-
-**Remaining in S4:** generating the domain from prsl + adjacency rather than
-recovering it from an existing table, and the density gap - 58% fill against the
-vendor's 67–72%. See `SPEC_S4_hash.md`.
-
-## The remaining real gap
-
-**S6 topology.** `vb_trees_apply` recomputes `durt` leaves but keeps Tom's tree
-structure, and deliberately leaves `f0tr` alone. `ccos` (1.6 MB) has been
-*characterised* by `vb_ctxcost` but not generated. So the prosody models are
-still substantially Tom's.
-
-It has the shape S4 used to have: the chunk is understood well enough to read
-and patch, but not yet produced from our own corpus. That is worth naming,
-because it means a voice built today is partly **the base voice wearing our
-audio** (Jill, for current work) - which is a plausible contributor to the
-friction of "building from scratch". S4 was ~65% of the container by bytes and
-is now ours; `ckls`/`cklx`/`mean`/`f0tr`/`durt` still are not.
-
-## Rules the spine enforces
-
-1. **No stage reaches backwards.** Each is a pure function of its inputs. A
-   stage may be recomputed without re-running its predecessors.
-2. **Linguistic features come from `src/fe`.** Never from MFA, never from a
-   separate FE harness. Training and synthesis then read the same values by
-   construction rather than by discipline.
-3. **Boundaries come from the engine** (`SPFY_UID_DUMP`) for voices built from
-   our own renders. See `project_segmentation_from_engine`.
-4. **A stage is COMPLETE only if it generates.** Patching a vendor chunk into
-   place does not count, and the table above says so explicitly.
-
-## Not ported
-
-Diagnostics stay in Python: `vb_why*`, `vb_*check`, `vb_*audit`, `vb_asr*`,
-alignment, RVC, everything using parselmouth / sklearn / MFA. There is no C
-version of `vb_asrsig.py` worth having.
+1. No stage reaches backwards. Each is a pure function of its inputs and may be
+   recomputed without re-running its predecessors.
+2. Linguistic features come from the engine's own front end: `spfy_synth`
+   (the hosted `SWIttsFe` DLL) with `SPFY_ETAGS_DUMP=1`, driven by
+   `reveng/spfy4/tools/voicebuild/vb_fesrc.py`. Never from MFA or a separate
+   FE harness, so training and synthesis read the same values.
+3. For voices built from our own renders, unit boundaries come from the
+   engine's own segmentation (`SPFY_UID_DUMP`, `--seg-dir`), not from a forced
+   aligner.
+4. A stage is complete only if it generates. Patching a vendor chunk into place
+   does not count.

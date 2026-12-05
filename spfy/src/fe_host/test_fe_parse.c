@@ -11,7 +11,7 @@
 /* ============================================================ Captured
  * fixtures ============================================================ */
 
-/* Capture 1 - "Hello, world." (host/PROTOCOL.md / vt_001.jsonl
+/* Capture 1 - "Hello, world." (spfy/src/host_emu/PROTOCOL.md / vt_001.jsonl
  * concatenated). */
 static const char FIXTURE_HELLO[] =
     "%% #{, pau(p25) <hello (0,6) interj,2 "

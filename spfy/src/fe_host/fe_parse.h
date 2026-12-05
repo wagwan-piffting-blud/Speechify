@@ -168,7 +168,7 @@ static inline void fe_parsed_phrase_range(const fe_parsed_t *p, int pid,
     }
 }
 
-/* Parse the FE's tagged-text output (see host/PROTOCOL.md). */
+/* Parse the FE's tagged-text output (see spfy/src/host_emu/PROTOCOL.md). */
 int  fe_parse_tagged_output(const char *tagged, fe_parsed_t *out);
 
 void fe_parsed_free(fe_parsed_t *out);

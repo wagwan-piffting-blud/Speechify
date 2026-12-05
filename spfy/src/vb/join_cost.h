@@ -19,7 +19,8 @@
  *            so indices match the vendor's.
  *   [2..]    spectral. The vendor's representation is NOT recoverable from a
  *            reader -- the reader only ever consumes floats. We use 12 MFCC,
- *            which is what Exp 65 substituted successfully via a Frida cave.
+ *            which is what Exp 65 substituted successfully via a Frida cave
+ *            (reveng/HISTORY.md).
  */
 
 #define SPFY_JC_DIM_F0     0u

@@ -61,8 +61,8 @@ UNVOICED_PERIOD = 80     # 10 ms pseudo-period for unvoiced/silence
 def load_xor(path):
     """De-obfuscate the whole VDB.
 
-    NOTE: the repo's original helper in reveng/voice_cloning/extract_vdb_wavs.py
-    is `bytes(b ^ XOR for b in ...)` - a pure-Python loop over 59.5 M bytes.
+    NOTE: the old helper in reveng/voice_cloning/extract_vdb_wavs.py (since
+    removed) was `bytes(b ^ XOR for b in ...)` - a pure-Python loop over 59.5 M bytes.
     That is minutes of CPU and ~1.5 GB of transient allocation PER CALL. Never
     call it inside a worker; vectorise, and decode ONCE in the parent.
     """
@@ -85,8 +85,8 @@ def parse_vdb_indx(vdb):
 
     Entry format is [u32 offset][u16 namelen][name], with count+1 entries;
     a record's SIZE is not stored, it is the delta to the next entry's
-    offset. (Kept identical to reveng/voice_cloning/extract_vdb_wavs.py -
-    the working reference implementation.)
+    offset. (Same parsing as the removed
+    reveng/voice_cloning/extract_vdb_wavs.py.)
     """
     data_ds = indx_ds = None
     for tag, ds, _sz in riff_chunks(vdb):

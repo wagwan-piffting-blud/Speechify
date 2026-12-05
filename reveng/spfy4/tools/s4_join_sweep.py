@@ -23,7 +23,7 @@ Two levers, both already wired and env-gated (spfy_synth.c:905-928, 3735):
       useless if the join to them costs 1000. Lowering it opens exactly the
       transitions widening could not.
 
-Scored two ways, both validated today (reveng/spfy4/18_metric_and_dialect.md):
+Scored two ways, both validated before this sweep was written:
   - per-chunk unit agreement, with its shifted-pairing null per row
   - CMVN-MFCC + DTW acoustic distance to the same reference chunk, compared
     to baseline PAIRED PER CHUNK (channel and content cancel), sign-tested
@@ -104,8 +104,8 @@ def run_sweep(conditions, outdir, workers=12, control=None):
     conditions: list of (label, env_dict, vcf_overrides_or_None)
     control:    label of a condition that MUST move the output. If it does
                 not, the harness cannot see this class of change and every
-                null in the table is uninterpretable -- the MISSING_JOIN_COST
-                lesson (reveng/spfy4/19_join_sweep.md).
+                null in the table is uninterpretable -- the lesson of the
+                MISSING_JOIN_COST sweep.
     """
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)

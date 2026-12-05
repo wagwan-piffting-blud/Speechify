@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The `mean` chunk: 92 half-phone classes x 8 features. Confirm, then generate.
 
-README_TECHNICAL calls the columns duration / dur_z / pitch / pitch_z /
+The old format notes called the columns duration / dur_z / pitch / pitch_z /
 voice / voice_z / power / power_z and describes the `_z` ones as "Z-score
 normalizers", which is a description of what they are FOR, not of what they
 contain. Writing a voice needs the second thing.

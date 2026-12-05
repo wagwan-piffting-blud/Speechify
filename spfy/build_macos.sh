@@ -44,7 +44,7 @@ BUILD_DIR="${BUILD_DIR:-$SPFY_TMP/spfy_build_macos}"
 # Reference WAV hash: "The quick brown fox jumps over the lazy dog."
 # through Tom, produced by the Windows i386 native-PE-loader build and
 # reproduced bit-for-bit by Linux x86_64 and Linux arm64.
-REF_SHA256="9b3f4dfc97c25da7ec21b03fc1f2a30e34eff31cb106706505c636a17be00371"
+REF_SHA256="86dde7edb10eb9246ae997f70742cc2f1320de30f5fcb87412a052596bae0bdb"
 
 case "${1:-all}" in
     clean)

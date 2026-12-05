@@ -63,9 +63,10 @@ DUMPWAV = ROOT / "bin" / "spfy_dumpwav"
 TOM = ROOT / "en-US" / "tom"
 DEFAULT_EXE = Path(r"/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth")
 SCRATCH = Path(r"/home/wags/ctmp/spfy_audio_cmp")
-# The engine reference lives IN THE REPO and is tracked, so the audio gate --
-# the project's headline claim -- can be run by someone who does not have the
-# proprietary engine. 6.0 MB of 8 kHz mono wavs. See render_engine().
+# The engine reference for the voices in the repo is tracked (Git LFS), so the
+# audio gate -- the project's headline claim -- can be run by someone who does
+# not have the proprietary engine. References of retired voices stay local
+# (spfy/test/oracle/.gitignore). See render_engine().
 ENGINE_REF = HERE / "engine_ref"
 # Set by render_engine(): how the reference was obtained on this run.
 ENGINE_PROVENANCE = "not rendered"

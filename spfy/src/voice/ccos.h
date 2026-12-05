@@ -8,7 +8,7 @@
 
 /* ccos: precomputed phone-context distance tables used by the S cost.
  *
- * On disk (per reveng/README_TECHNICAL.md `ccos` section):
+ * On disk (per reveng/FORMATS.md, `ccos`):
  *   labl  : { u32 n_labels; n_labels * { u16 len; char[len] name } }
  *   data  : (2 * n_labels) hp-classes
  *           * 4 slots (pp2, pp1, pn1, pn2)

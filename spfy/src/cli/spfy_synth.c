@@ -260,7 +260,7 @@ static void argv_utf8_repair(int argc, char **argv)
 
 /* The pitch-mark pair is found by dropping the VDB's extension:
  * <voice>/tom8.vdb -> <voice>/tom8{.pmindex,.pmdata}, which is where
- * reveng/spfy4/tools/gen_pitchmarks_real.py writes them. A 16 kHz bank has
+ * spfy/tools/gen_pitchmarks_real.py writes them. A 16 kHz bank has
  * none of its own and borrows the 8 kHz pair (tom16.vdb -> tom8), rescaled
  * to the VDB's rate at load -- see spfy_pmarks_stem_for_vdb(). */
 
@@ -772,7 +772,8 @@ static int decode_unit_samples(uint16_t file_idx, uint16_t lp_ms, uint16_t dur_m
     return SPFY_OK;
 }
 
-/* Optional prosody stage (reveng/spfy4/PLAN_PROSODY_STAGE.md). */
+/* Optional prosody stage: re-pitches the selected units along a target
+ * contour using the voice's pitch marks (Speechify 4 mode). */
 typedef struct {
     int              on;
     spfy_pmarks_t    marks;
@@ -785,7 +786,7 @@ typedef struct {
     /* phone_center label of `pau`, or 0xFFFF if the voice has none.
      *
      * The real engine's WsolaVoiceDatabase::getPitchMarks (FUN_08EE4200,
-     * reveng/DLL_ANALYSIS.md) guards every sub-unit with
+     * reveng/ENGINE.md "Modes and pitch marks") guards every sub-unit with
      * `strncmp(sub_unit->name, "pau", 3) != 0` - pauses carry NO marks. We
      * read them, and Tom's pau units supply 15.6% of all marks with periods
      * down to 2 samples (4000 Hz), which is silence being warped by values
@@ -9643,7 +9644,7 @@ int spfy_synth_to_sink(spfy_voice_t *v, const char *text,
     size_t played = 0, skipped = 0, paired_same = 0, paired_cross = 0,
            interword_pauses = 0;
 
-    /* --- optional prosody stage (PLAN_PROSODY_STAGE.md) ------------------
+    /* --- optional prosody stage (Speechify 4 mode) -----------------------
      * OFF unless SPFY_PROSODY_STAGE is set, so the byte-exact audit is
      * unaffected. */
     {

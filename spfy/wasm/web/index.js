@@ -169,7 +169,9 @@ async function cachedPart(voice, f, k) {
         const rec = await voiceStore("readonly", (s) => s.get(partKey(voice, f, k)));
         if (!rec || !(rec.blob instanceof Blob) || !rec.blob.size) return null;
         if (rec.sha !== (f.sha || "")) return null;
-        if (!f.sha && f.parts.length === 1 && rec.blob.size !== f.bytes) return null;
+        // the size too: an off-site host serving an older file under a new manifest entry left that file cached
+        // under the new sha (2026-12-05, crysmara.s215)
+        if (f.parts.length === 1 && rec.blob.size !== f.bytes) return null;
         return rec.blob;
     } catch (_) {
         return null;
@@ -209,8 +211,10 @@ async function fetchFilesIntoFS(voice, files, totalBytes, onProgress) {
     // (e.g. a GitHub Release asset or CDN) while the rest ship from the site.
     // Off-site files are cached "immutable" but rebuilt under the same name,
     // so their sha goes in the URL to make each build a new cache entry.
+    // The size rides along so a URL a browser once fetched while the host still served an older file is
+    // never asked for again (2026-12-05).
     const partUrl = (f, part) => /^https?:\/\//i.test(part)
-        ? (f.sha ? part + "?v=" + f.sha : part)
+        ? (f.sha ? part + "?v=" + f.sha + "." + f.bytes : part)
         : "voices/" + voice.dir + "/" + part;
 
     const cached = await Promise.all(files.map((f) =>
@@ -239,6 +243,7 @@ async function fetchFilesIntoFS(voice, files, totalBytes, onProgress) {
             done += chunk.length;
             onProgress(done, totalBytes, fromDisk);
         };
+        const fresh = [];
         try {
             for (let k = 0; k < f.parts.length; ++k) {
                 const hit = cached[i][k];
@@ -257,10 +262,17 @@ async function fetchFilesIntoFS(voice, files, totalBytes, onProgress) {
                 } else {
                     keep(new Uint8Array(await resp.arrayBuffer()));
                 }
-                storePart(voice, f, k, new Blob(chunks));
+                fresh.push([k, new Blob(chunks)]);
             }
         } finally {
             FS.close(stream);
+        }
+        // cache only a file that arrived whole and at the manifest's size; a host still serving an older build
+        // is used this once and asked again next time
+        if (pos === f.bytes) {
+            for (const [k, blob] of fresh) storePart(voice, f, k, blob);
+        } else if (fresh.length) {
+            console.warn(`[spfy] ${f.name}: got ${pos} bytes, the manifest says ${f.bytes}; not cached`);
         }
     }
     return fromCache;

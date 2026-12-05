@@ -82,7 +82,7 @@ Read from fixed paths: `en-US/crsmara/` (the build template and `vb_shipvcf.py`)
 
 **Parakeet transcripts.** As for CrysMara. They differ from Whisper's on 1,098 of 1,880 files, mostly punctuation and spelling. The text only shapes each recording's word and syllable features; phone timing comes from the labels.
 
-**CRS Mara as the template.** It gives the v100008 unit layout (30-byte records) that `mara_cut2.py` handles, and the cost weights CrysMara already matches Speechify 3.0.5 with. Tom-lineage templates such as CRS Tom write v100006, which the cut tool does not handle. The VCF's `name` and `gender` are set at the end (`--set name=MikeCraig --set gender=male`); SAPI registers him as male from it.
+**CRS Mara as the template.** It gives the v100008 unit layout (30-byte records) that `mara_cut2.py` handles, and the cost weights CrysMara already matches Speechify 3.0.5 with. Tom-lineage templates (CRS Tom, now deleted, was one) write v100006, which the cut tool does not handle. The VCF's `name` and `gender` are set at the end (`--set name=MikeCraig --set gender=male`); SAPI registers him as male from it.
 
 **Trees grown on Mike** (`--own-trees`). There are about 2.4 minutes of Craig, too little to grow trees on. Speechify 2.0's Craig prosody was SpeechWorks' own model, most likely trained on these same recordings, so Mike's reading is the closest available source. The builder grew a 10,684-node duration tree and a 233-node pitch tree.
 
@@ -105,7 +105,7 @@ $PY $C/vdb_overrun.py $V/mikecraig.vin $V/mikecraig8.vdb                        
 $PY $C/spz_test.py $V/mikecraig16.vdb --n 20                                          # SPZ round trip
 ```
 
-The verifier's one warning is known: no `--ref-vin` was given, so its field census asserts nothing.
+The verifier's one warning is known: no `--ref-vin` was given, so its field census asserts nothing. `spz_test.py` reads the bank's `data` chunk as PCM16, so on an SPZ file it codes the SPZ bytes as samples and passes without decoding the bank; it tests the coder, not `mikecraig16.vdb` ([CrysMara's build tools](../../crysmara/build_tools/README.md#spz-the-16-khz-bank)).
 
 Byte parity with Speechify 3.0.5 is checked from the repository root, with the vendor server under wine:
 
@@ -115,7 +115,7 @@ SPFY_SYNTH_EXE=/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth \
 /home/wags/.venvs/speechify/bin/python spfy/test/oracle/vendor_tie_ab.py mikecraig --n 300 "now="              # 295/300
 ```
 
-CrysMara gets 296 of the same 300 cue texts, so the misses are spfy's.
+CrysMara's 2026-11-23 build got 296 of the same 300 cue texts, so the misses are spfy's.
 
 ---
 

@@ -78,7 +78,7 @@ feat["name"].entry_count == 2 × phone count in durt/f0tr trhd/labl
 
 ## Generation rules
 
-1. **Linguistic values come from `src/fe`.** `Syllable.stress`, the two
+1. **Linguistic values come from `spfy/src/fe`.** `Syllable.stress`, the two
    boundary strengths and both ToBI keys are FE outputs. Reading them from
    anywhere else reintroduces the train/serve skew the in-tree FE exists to
    eliminate.

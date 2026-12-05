@@ -16,8 +16,7 @@ Merges the stage-1 (triage_scan) and stage-2 (triage_crepe) metrics:
     ... triage_score.py --purge-segs    # delete segment WAV/npy cache
 
 All anchors live in CALIB below, tuned on the 10 user-verified refs
-(data/v4_verified_refs.md) — see 12_quality_triage.md for the frozen values
-and the documented detector limitations.
+(data/v4_verified_refs.md, local only; `--calibrate` prints them).
 """
 import argparse
 import sqlite3
@@ -47,8 +46,8 @@ CALIB = {
     "pump":       (4.0, 12.0),
     "nf_stab":    (5.0, 40.0),
     "snr_tim":    (5.0, 18.0),
-    # fit_listen terms — RECALIBRATED 2026-08-04 after the round-2 worksheet
-    # (14_listen_worksheet.md): hum FUNDAMENTAL is barely audible on
+    # fit_listen terms — RECALIBRATED 2026-08-04 after the round-2 listening
+    # worksheet: hum FUNDAMENTAL is barely audible on
     # narrowband NWR speech (KWO35 ear-A was scored 35 off a 19 dB hum line)
     # -> score hum HARMONICS instead; noise floor near peak is very audible
     # (KHA53 ear-D scored 55 with floor at -10 dB re peak) -> new nf term;

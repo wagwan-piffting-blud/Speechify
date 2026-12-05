@@ -12,7 +12,7 @@ count, and with ckls the ccos cost is applied to every cross-recording
 transition and never to same-recording ones. Shipping an empty one is not a
 neutral choice.
 
-Layout (reveng/README_TECHNICAL.md, confirmed there against Tom):
+Layout (reveng/FORMATS.md "ckls and cklx", confirmed there against Tom):
 
     cklx: u32 n_groups(2), then per group
           u16 name_len, name, u32 n_entries,

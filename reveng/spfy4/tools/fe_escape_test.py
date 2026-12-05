@@ -1,4 +1,4 @@
-"""Test the two encoding hypotheses from 17_fe_blob_cracked.md.
+"""Test two encoding hypotheses for the bytes of the en-US FE blob tables.
 
 H-A  0x80/0x81/0x82 are TWO-BYTE ESCAPES (byte after one is an operand,
      not a symbol).

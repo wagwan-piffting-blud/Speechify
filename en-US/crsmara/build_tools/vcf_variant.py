@@ -79,7 +79,7 @@ def write_variant(src, out_path, params, allow_add=False):
                 raise SystemExit(
                     f"{name} not present in VCF; refusing to add it "
                     f"(unknown names make the server exit rc=5 -- see the DTD "
-                    f"gate in DLL_ANALYSIS.md)"
+                    f"gate in reveng/FORMATS.md)"
                     + ("" if name not in ATTESTED_ADDITIONS else
                        f"\n  -- but {ATTESTED_ADDITIONS[name]}, so pass "
                        f"allow_add=True if you mean it"))

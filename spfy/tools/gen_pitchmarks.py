@@ -1,6 +1,6 @@
 """Generate Speechify pmindex/pmdata pitch-mark files for a voice.
 
-Format (see reveng/DLL_ANALYSIS.md "pmindex / pmdata ON-DISK FORMAT"):
+Format (see reveng/FORMATS.md "pmindex and pmdata"):
 
   pmindex : BIG-ENDIAN u32.
               [0]      sample rate the marks were measured at
@@ -16,8 +16,10 @@ unit-table record (proven 44/44 against live Frida traces). Durations in the
 unit table are 1 ms ticks, so a unit spans dur_like*8 samples at 8 kHz and its
 marks must sum to about that.
 
-Marks are synthesised from the unit table's own per-unit F0 bytes (raw Hz,
-0 = unvoiced) by linearly interpolating f0_start -> f0_end across the unit.
+Marks are synthesised from the unit table's own per-unit F0 bytes (read as
+Hz here, though they are a log-pitch code that matches Hz only near 118 --
+see reveng/FORMATS.md "Unit F0 bytes"; 0 = unvoiced) by linearly
+interpolating f0_start -> f0_end across the unit.
 Prior measurement (reveng/spfy4, n=30) found detected LPC/GCI marks and
 uniform F0-driven marks statistically tied, so this does not need the audio.
 

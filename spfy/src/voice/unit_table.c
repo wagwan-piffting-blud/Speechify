@@ -36,7 +36,7 @@ typedef struct {
  * decompiled loader `load_chunky_index` (FUN_08e857a0); see
  * spfy/usel-decomp/reports/tier3/08e857a0_FUN_08e857a0.md.
  *
- * NB: README_TECHNICAL.md's "Mapping for version 100007+" claims the F0
+ * NB: an older note ("Mapping for version 100007+") claimed the F0
  * fields take on shifted MEANINGS (that in-memory +0x0F becomes f0_end).
  * That is wrong. The loader writes the new phone_in_syl byte to in-memory
  * +0x0E and then advances its read pointer by one, so every later field
@@ -51,7 +51,7 @@ static const unit_layout_t UNIT_LAYOUTS[] = {
     /* Paulina. */
     { 100005u, 24u, OFF_ABSENT, 0x10u, 0x14u, 0x15u, OFF_ABSENT,
       OFF_ABSENT, 0x17u },
-    /* Tom, Felix, Javier, aimara, aicraig. */
+    /* Tom, TomNOAA, Felix, Javier. */
     { 100006u, 29u, OFF_ABSENT, 0x10u, 0x14u, 0x15u, 0x17u, 0x1Bu, 0x1Cu },
     { 100007u, 25u, 0x10u,      0x11u, 0x15u, 0x16u, OFF_ABSENT,
       OFF_ABSENT, 0x18u },
@@ -137,7 +137,7 @@ int spfy_unit_record_get(const spfy_unit_table_t *t, uint32_t uid,
 
     const uint8_t *p = t->data + (size_t)uid * t->rec_size;
     /* The on-disk +0x00 unit_id is verified against uid as a sanity check
-     * since it should equal the array index per README_TECHNICAL. */
+     * since it should equal the array index (reveng/FORMATS.md, `unit`). */
     uint32_t stored_uid = le_u32(p + 0x00);
     if (stored_uid != uid) {
         spfy_log_err("unit_table[%u]: on-disk unit_id=%u (mismatch)",

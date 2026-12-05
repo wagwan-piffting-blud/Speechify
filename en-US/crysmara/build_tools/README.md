@@ -1,12 +1,14 @@
 # CrysMara build tools
 
-Everything needed to rebuild `en-US/crysmara/` from its recorded inputs, and the reasons each step is the way it is. For what CrysMara is and how she sounds, see [../README.md](../README.md).
+CrysMara's build recipe, and the reasons each step is the way it is. For what CrysMara is and how she sounds, see [../README.md](../README.md).
+
+This folder is also **shared infrastructure**. The SPZ coder (`spz.py`), the VDB reader and writer (`skin_bake.py`, `mara_cut2.py`'s `write_vdb`) and the cut tool (`mara_cut2.py`) are imported by `reveng/voice_cloning/tombwe/build_vdb_8k.py`, which makes the model-expanded 16 kHz banks, by the TomNOAA and CrysMara scripts in `reveng/s215/`, and by `../../mikecraig/build_tools/rebuild.sh`.
 
 ```sh
 ./rebuild.sh                     # every stage into /home/wags/ctmp/crysmara_rebuild, about 3 minutes
 ```
 
-It ends by comparing all six shipped files with the ones in `en-US/crysmara/`:
+**`rebuild.sh` reproduces the 2026-11-23 base build, not the shipped voice.** The shipped files are that build re-cut on 2026-12-01 and patched on 2026-12-04, plus a Speechify 2 model and phrase rules made in `reveng/s215/` ([../README.md](../README.md#how-she-was-built)). The script ends by comparing six files with the ones in `en-US/crysmara/`. On 2026-11-23 all six were identical:
 
 ```text
   identical  crysmara.vin
@@ -18,7 +20,9 @@ It ends by comparing all six shipped files with the ones in `en-US/crysmara/`:
 rebuild matches en-US/crysmara byte for byte
 ```
 
-Verified 2026-11-23 on Debian 13, with spfy built from this tree by `spfy/build_linux.sh`. To start partway, name a stage: `./rebuild.sh cut` reuses what the earlier stages left in `$WORK`. Every voice folder a stage writes is named `crysmara`, because the tools take the voice's stem from its folder name.
+Against today's folder, `crysmara.vin`, `crysmara8.vdb` and `crysmara16.vdb` come out DIFFERENT, as expected: the base build keeps 148,619 units with audio in 27,510 entries and writes a lossless SPZ1 bank, the shipped voice 163,806 units in 30,094 entries with an SPZ2 bank. `crysmara.s215` and `crysmara.s2r` are not made here.
+
+Verified 2026-11-23 on Debian 13, with spfy built from this tree by `spfy/build_linux.sh`. To start partway, name a stage: `./rebuild.sh cut` reuses what the earlier stages left in `$WORK`. Two variables are for experiments: `LAST=STAGE` stops after that stage, and `VB_EXTRA` adds options to the corpus build's `spfy_vb_build` command (for example `VB_EXTRA="--er-giveback"`). Every voice folder a stage writes is named `crysmara`, because the tools take the voice's stem from its folder name.
 
 ---
 
@@ -38,7 +42,7 @@ flowchart TD
     MAP --> TF
     TEACH["TEACHER: AT&T Mara traces"] --> TF
     TF -->|"rc: mara_rc.py + pin and steer tables"| RC["rc: 868 MB release candidate"]
-    RC -->|"cut: mara_cut2.py + hash_prune.py"| SHIP["en-US/crysmara: 94.96 MB + 152 MB SPZ"]
+    RC -->|"cut: mara_cut2.py + hash_prune.py"| SHIP["2026-11-23 base build: 94.96 MB + 152 MB SPZ"]
     USAGE["USAGE: units played on 46,633 texts"] --> SHIP
 ```
 
@@ -73,7 +77,7 @@ flowchart TD
 | `PY` | `/home/wags/.venvs/speechify/bin/python` | numpy, scipy, soundfile, tqdm |
 
 Read from fixed paths:
-- **This repository.** `en-US/crsmara/` is the build template and CRS Mara's trees; `en-US/crysmara/crysmara.s2m` and `.s2x` are the ear-approved pin and steer tables.
+- **This repository.** `en-US/crsmara/` is the build template and CRS Mara's trees; `en-US/crysmara/crysmara.s2m` and `.s2x` are the ear-approved pin and steer tables. The engine no longer reads them beside the voice, but the `rc` stage still builds from them.
 - **The ATTTomMara repository** (`/home/wags/Documents/ATTTomMara`). It provides `lib/att_dat.py`, the parser for AT&T's unit files, and `voices/data51_mara_bundle/en_us/Mara/Mara.dat`, Crystal's half-phone labels (identical timing to AT&T 1.4's `Crystal.dat`, read from `/home/wags/ctmp/att14`). It also holds `work/results/donna_units.json`, Donna's unit trace on the Wayback clips. `att_env.py` sets the Linux locations ATTTomMara's path module reads.
 - **The CRS archive** (`/mnt/d/__crs`). Donna's Wayback broadcasts are in `wayback_by_speaker/donna`, and the read-only `corpus.db` supplies cue texts.
 
@@ -132,7 +136,7 @@ These steps were run once, before the tools moved to Linux. Their outputs are th
   - The texts are Donna's cue texts minus the scan's 2,000 held-out ones, every Tom cue, the 146 training clips' texts, and number, time and wind sweeps.
 - **Per-context candidate caps were measured and rejected.** On 500 held-out sentences, a cap of 10 raised word-boundary jumps from 7.5% to 8.7%; a cap of 3 raised them to 11.8%.
 - **The cut is physical and vendor-shaped.** Each kept span becomes its own VDB entry `<recording>~c<j>`, the way SpeechWorks cut its own recordings. A span runs 11 ms before a unit and 21 ms after it. The engine reads one 10 ms WSOLA window before a unit and up to two after; the extra millisecond on each side is margin.
-  - Speechify 3.0.5 reads an entry number as a signed 16-bit value, so a voice must stay at or under 32,767 entries; past that it renders nothing. CrysMara has 27,510. `--merge-gap MS` (default 0) puts kept spans less than MS apart into one entry; MikeCraig needs 50.
+  - Speechify 3.0.5 reads an entry number as a signed 16-bit value, so a voice must stay at or under 32,767 entries; past that it renders nothing. The base build has 27,510, the shipped voice 30,094. `--merge-gap MS` (default 0) puts kept spans less than MS apart into one entry; MikeCraig needs 50.
 - **Cut units keep their uids** and get 1 ms at the end of their predecessor's entry.
   - SWIttsUSel batches contiguous units into one WSOLA read when the next unit is `next_of(prev)` (FUN_08e92450). `next_of` (FUN_08e917a0) is `uid+1` within one recording, and otherwise the trailing pause pair.
   - A cut unit parked anywhere else makes its predecessor look recording-final. The 2003 engine then reads past the entry's end and loses the utterance ("File end is beyond the speech DB end"), or truncates it silently.
@@ -147,7 +151,12 @@ These steps were run once, before the tools moved to Linux. Their outputs are th
 
 ## SPZ: the 16 kHz bank
 
-`crysmara16.vdb` is the cut voice's 16 kHz audio in **SPZ**, this project's lossless coder. spfy reads it; Speechify 3.0.5 does not.
+`crysmara16.vdb` is the cut voice's 16 kHz audio in **SPZ**, this project's coder. spfy reads it; Speechify 3.0.5 does not. SPZ has two versions:
+
+- **SPZ1** is lossless. The base build writes it (`mara_cut2.py` by default), and so do the model-expanded banks (`tom16.vdb`, `tomnoaa16.vdb`, `jill16.vdb`, `javier16.vdb`) and `mikecraig16.vdb`.
+- **SPZ2** is near-lossless: residuals are quantized in a closed loop with a step `qstep` (1 to 64), so every sample decodes within ±qstep/2 of the original. The shipped `crysmara16.vdb` is SPZ2 at qstep 12, 111 MB. `mara_cut2.py --spz-qstep N` writes it.
+
+The reasoning below was for the lossless base build (2026-11-14).
 
 **Why SPZ:**
 - Lossless 16 kHz was the goal, because Crystal's recordings are real 16 kHz audio. Tom's `tom16.vdb` gets its top band from a bandwidth-extension model trained on Tom's own voice; this one is recorded all the way up.
@@ -158,20 +167,21 @@ These steps were run once, before the tools moved to Linux. Their outputs are th
 **Format.** The container is the VDB's usual XOR-0xCE RIFF.
 - **`fmt `:** tag **0x535A**, 16 kHz, 16-bit mono. Every other field is as for PCM16, so code that only reads the rate still works.
 - **`indx`:** each entry's byte offset as if the data were PCM16, so offsets and durations mean what they always meant.
-- **`data`:** the bytes `SPZ1`, a u32 entry count, a u32 total, then a table of (u32 offset, u32 length), then one blob per entry.
+- **`data`:** the bytes `SPZ1`, a u32 entry count, a u32 total, then a table of (u32 offset, u32 length), then one blob per entry. SPZ2 is the same with the bytes `SPZ2` and a u32 `qstep` after the total.
 - **Entry blob** (`spz.py`):
     - A u32 sample count, then a u16 span count and that many (u32 start, u32 length) pairs. Samples outside the spans decode as zeros.
     - Then a u32 bit count and the packed bits, MSB first.
     - Each span is coded in blocks of 256 samples. Every block has a 2-bit fixed-predictor order (0–3, FLAC's fixed predictors) and a 4-bit Rice parameter, followed by the Rice-coded zigzag residuals.
     - A Rice quotient of 32 or more is an escape: 32 ones, a 0, then the zigzag value in 21 raw bits.
     - Predictor history runs on across blocks and restarts at zero at each span start.
-- **Decoder:** `spfy/src/voice/vdb_loader.c` (`spz_open`, `spz_decode`). It decodes each entry on first use and caches it.
+    - In SPZ2 each decoded residual is multiplied by `qstep` before the prediction is added, and the result is clamped to 16 bits.
+- **Decoder:** `spfy/src/voice/vdb_loader.c` (`spz_open`, `spz_decode`). It accepts SPZ1 and SPZ2 with a qstep of 1 to 64, decodes each entry on first use and caches it.
 
 **Tools:**
 - `spz.py` is the encoder and reference decoder.
-- `mara_cut2.py` writes `<stem>16.vdb` in SPZ directly.
+- `mara_cut2.py` writes `<stem>16.vdb` in SPZ directly (SPZ2 with `--spz-qstep N`, N > 1).
 - `vdb_to_spz.py IN16.vdb OUT.vdb` converts any PCM16 VDB (used for `tom16.vdb`). It decodes every entry back and compares before writing anything.
-- `spz_test.py VDB16` round-trips random entries and span subsets.
+- `spz_test.py VDB16 [--qstep N]` round-trips random entries and span subsets through the coder. It reads its input's `data` chunk as PCM16, so it tests the coder on a PCM16 bank only: given an SPZ file, it codes the SPZ bytes as if they were samples and passes without decoding the bank.
 - `vdb_fmt.py` prints a VDB's `fmt`.
 
 ---
@@ -192,6 +202,11 @@ $PY n6_edge.py /home/wags/ctmp/score_out                                        
 ```
 
 The verifier's one warning is known: no `--ref-vin` was given, so its field census asserts nothing.
+
+Three of these gates no longer measure what they did when the ship bar was set, if they are pointed at the shipped folder:
+- `s2m_verify.py` renders with `SPFY_2_MODE=1` and the pin table. With `crysmara.s215` beside the VIN the model speaks and the engine ignores pin tables, so the check only means something on a folder without the model, such as the rebuild's `$WORK/crysmara`.
+- `spz_test.py` does not decode the shipped SPZ bank (see [SPZ](#spz-the-16-khz-bank)). It is a known limit, not fixed here.
+- `n6_scan.py` and `n6_score.py` with `--env SPFY_2_MODE=1` measure the Speechify 2 model, not the pins the 2026-11-07 ship bar was set on.
 
 Byte parity with Speechify 3.0.5 is checked from the repository root, with the vendor server under wine. Expect 60/60:
 
@@ -222,7 +237,7 @@ python3 bin/server_ctl.py use tom && python3 bin/server_ctl.py stop
 | `donna_train_dir.py`, `att_trace_texts.py`, `mara_usage.py` | How `DONNA_TRAIN`, `TEACHER` and `USAGE` were made |
 | `mara_rb_to_s2m.py`, `s2m_merge.py` | AT&T Mara's approved fixes to pins; table merging |
 | `vdb_overrun.py`, `s2m_verify.py`, `n6_scan.py`, `n6_score.py`, `n6_edge.py` | Gates |
-| `n6_agree.py`, `att_agree.py`, `att_env.py`, `mara_cut.py`, `skin_bake.py`, `skin_tile.py`, `skin_page.py` | Shared code the tools above import |
+| `n6_agree.py`, `att_agree.py`, `att_env.py`, `mara_cut.py`, `skin_bake.py`, `skin_tile.py`, `skin_page.py` | Shared code the tools above import. `skin_bake.py` holds the VDB I/O (`vdb_parts`, `write_vdb`) that `reveng/voice_cloning/tombwe/build_vdb_8k.py` and `reveng/s215/` also import; it imports `skin_tile.py`, which needs `att_dat` from the ATTTomMara repository, so those importers need that repository too. |
 
 The exploration tools that led here (ear pages, word-fix arms, MTCUF tracing, the abandoned "voice skin", the 16 kHz u-law trials) are archived outside the repository in `/home/wags/ctmp/crysmara_build_tools_archive_20261123/`. That is a complete snapshot of this folder from 2026-11-23, before the cleanup.
 

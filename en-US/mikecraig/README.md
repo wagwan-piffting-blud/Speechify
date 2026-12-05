@@ -13,9 +13,9 @@ spfy_synth mikecraig "Mostly cloudy, with a chance of showers." out.wav         
 spfy_synth mikecraig "Mostly cloudy, with a chance of showers." out16.wav --16k    # 16 kHz
 ```
 
-- **SAPI:** after "Refresh SAPI Voices" he appears as "Speechify - mikecraig", registered as male. With Speechify 2 mode on, SAPI plays his 16 kHz bank.
+- **SAPI:** after "Refresh SAPI Voices" he appears as "Speechify - mikecraig", registered as male.
 - **Original Speechify 3.0.5:** run `python3 bin/server_ctl.py use mikecraig`, or set `tts.voice.name` to `mikecraig` in `config/SWIttsConfig.xml`. The 2003 engine plays the 8 kHz bank only.
-- **Speechify 2 mode** changes nothing for him yet: he has no pin, steer or phrase-rule tables.
+- **Speechify 2 mode** needs a model, `mikecraig.s215`, and he has none: there is too little Craig to train one. With the mode on, `spfy_synth` says so and speaks with the 3.0.5 selector, and the SAPI voices show an error and speak nothing. Leave it off for him.
 
 [../README.md](../README.md) covers spfy, SAPI and the original engine for every voice.
 
@@ -44,8 +44,8 @@ Craig is almost absent from the broadcast archive. `corpus.db` tags 137 cues as 
 | File | Size | What it is |
 |---|---|---|
 | `mikecraig.vin` | 39.9 MB | 447,808 half-phone units, of which 175,103 have audio. v8 unit layout (30-byte records, like Jill and CrysMara). Holds the prosody trees, preselection lists and join hash. |
-| `mikecraig8.vdb` | 70.0 MB | 8 kHz u-law in SpeechWorks' format: 30,595 entries cut from 1,880 of Mike's recordings. Both engines read it. |
-| `mikecraig16.vdb` | 183.0 MB | The same entries from Mike's own 16 kHz recordings, in SPZ (lossless). spfy only. |
+| `mikecraig8.vdb` | 70.0 MB | 8 kHz u-law in SpeechWorks' format: 30,595 entries cut from 1,851 of the corpus's 1,880 recordings. Both engines read it. |
+| `mikecraig16.vdb` | 183.0 MB | The same entries from Mike's own 16 kHz recordings, in SPZ1 (lossless). Git LFS. spfy only. |
 | `mikecraig.vcf` | 53 KB | Cost weights (CrysMara's), `MISSING_JOIN_COST = 1`, name MikeCraig, gender male. |
 
 Neither bank holds generated audio: the 16 kHz bank is Mike's recordings as AT&T stored them, and the 8 kHz bank is resampled from it.
@@ -66,7 +66,7 @@ All on 2026-11-23. Each step names its script in `build_tools/`, where `rebuild.
 5. **Cut to size.** The played units are cut into their own VDB entries (`mara_cut2.py --merge-gap 50`), the join hash is repacked for the kept pairs (`hash_prune.py`), and the 16 kHz bank is written in SPZ.
 6. **Verify.** `spfy_vb_verify --expect-clean`: 46 passed, 0 failed. No unit reads past its entry.
 
-**The entry limit.** The first cut had 35,985 entries, and Speechify 3.0.5 rendered nothing with it: it logged "Internal error, invalid feature index ... feature=filename" and returned silence. The 2003 engine reads a unit's entry number as a signed 16-bit value, so it stops at 32,767. spfy reads it unsigned and never noticed. Kept spans less than 50 ms apart in one recording now share an entry, which gives 30,595 entries for 0.04 h more audio. CrysMara (27,510 entries) was under the limit all along.
+**The entry limit.** The first cut had 35,985 entries, and Speechify 3.0.5 rendered nothing with it: it logged "Internal error, invalid feature index ... feature=filename" and returned silence. The 2003 engine reads a unit's entry number as a signed 16-bit value, so it stops at 32,767. spfy reads it unsigned and never noticed. Kept spans less than 50 ms apart in one recording now share an entry, which gives 30,595 entries for 0.04 h more audio. CrysMara (27,510 entries then, 30,094 now) has always been under the limit.
 
 ---
 
@@ -74,7 +74,7 @@ All on 2026-11-23. Each step names its script in `build_tools/`, where `rebuild.
 
 With Speechify 2 mode off, spfy renders MikeCraig byte-identically to the original engine on 220 of 221 audit phrases. The miss is `longtext_sioux_001`, 28 samples long out of 590,964.
 
-On 300 Donna cue texts (`spfy/test/oracle/vendor_tie_ab.py mikecraig --n 300`), 295 match. CrysMara matches 296 of the same 300, so the misses are gaps in spfy's emulation of the engine, not faults in the voice file. Of MikeCraig's five, one is an exact cost tie between two final pauses that the two engines break differently, and three differ by 8 samples (1 ms) partway through the sentence.
+On 300 Donna cue texts (`spfy/test/oracle/vendor_tie_ab.py mikecraig --n 300`), 295 match. CrysMara (her 2026-11-23 build) matched 296 of the same 300, so the misses are gaps in spfy's emulation of the engine, not faults in the voice file. Of MikeCraig's five, one is an exact cost tie between two final pauses that the two engines break differently, and three differ by 8 samples (1 ms) partway through the sentence.
 
 ---
 
@@ -98,7 +98,8 @@ Pitch is consistent with one speaker: Mike's corpus and Craig's clips both have 
 - **Not tuned toward Craig.** Picks and prosody come from the Speechify 3.0 engine and trees grown on Mike's own reading. There is too little Craig for a Donna-style prosody model or teacher; the clips and the KIH42 broadcast could still supply pins.
 - **39% of the units.** Text unlike the usage scan has fewer units to pick from.
 - **Transcripts are ASR.** A misheard word in a Parakeet transcript gives that recording slightly wrong word and syllable features. Phone timing is unaffected; it comes from Mike's labels.
-- **The 16 kHz bank is spfy-only,** because the 2003 engine cannot read SPZ. At 183 MB it is also over GitHub's 100 MB per-file limit, like CrysMara's.
+- **The 16 kHz bank is spfy-only,** because the 2003 engine cannot read SPZ. At 183 MB it is over GitHub's 100 MB per-file limit, so it is stored in Git LFS like the other 16 kHz banks; a clone made without Git LFS has a small pointer file in its place.
+- **No Speechify 2 model.** See [Use him](#use-him).
 
 ---
 

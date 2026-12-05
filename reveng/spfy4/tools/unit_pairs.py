@@ -176,8 +176,7 @@ def main():
         # MP3 and STILL clears 0.95 on 8.4% of probes (max 0.993), between
         # the NWS direct files (~14%) and off-air (0.08%) — and its good
         # windows are spread over the whole file rather than clustered in one
-        # clean passage. Transcript hand-corrected first; see the notes in
-        # 13_yt_transcript_fixes.md for why that is not optional.
+        # clean passage. The transcript was hand-corrected before use.
         extra = Path(r"/home/wags/ctmp/extra_refs")
         stems = sorted(p.stem for p in extra.glob("*.wav"))
         if stems:

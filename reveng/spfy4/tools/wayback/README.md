@@ -1,5 +1,9 @@
 # Wayback corpus tools
 
+Status: historical. No current pipeline runs the `wb_*` tools. `paths.py` is still live: the voice-build tools
+`voicebuild/vb_fecap.py`, `vb_spcap.py`, `vb_f0.py` and `vb_fe.py` (and others in `voicebuild/`) put this folder on
+`sys.path` and import it. See `../../README.md`.
+
 The DIRECT corpus: audio fetched from NOAA web servers via the Wayback Machine,
 paired with verbatim NWS product text recovered from IEM. No ASR ever enters
 the synthesis path — Whisper appears here only as a *discriminator*, to decide
@@ -10,9 +14,10 @@ Every path is derived in `paths.py`. Override with `SPFY4_SCRATCH`,
 
 ## What must not be deleted
 
-`reveng/spfy4/data/` holds everything that cannot be cheaply regenerated. It is
-inside the gitignored `reveng/spfy4/` tree, so **git will not bring any of it
-back**.
+`reveng/spfy4/data/` holds everything that cannot be cheaply regenerated. The
+tools are tracked (since `cf79d82b`, 2026-12-01), but `reveng/spfy4/data/` is
+gitignored and exists only on the machine that made it, so **git will not bring
+any of it back**.
 
 | path | cost to replace |
 | --- | --- |

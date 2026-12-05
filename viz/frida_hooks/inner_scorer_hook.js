@@ -13,7 +13,7 @@
  *
  * Function:  FUN_08e88de0  @  0x08E88DE0  in SWIttsUSel.dll
  *            "USelNetworkSlice::all_half_phone_costs" (the InnerScorer
- *            from DLL_ANALYSIS.md). Called once per target slot from
+ *            of reveng/ENGINE.md "Target cost"). Called once per target slot from
  *            USelNetwork::AddUnits' inner loop, immediately after
  *            USelNetwork::AddUnit (FUN_08e91dc0 -- our prsl_slot site).
  *
@@ -72,7 +72,8 @@ var debugFlagSet = false;     /* weight+0xc flipped to 1 once per session
 
 /* Probe a handful of well-known unit_ids whose disk fields we already
  * know from spfy_dump_voice. The hex dump in the trace lets us decode
- * the in-memory unit record byte layout offline (see RESUME.md). */
+ * the in-memory unit record byte layout offline (reveng/FORMATS.md,
+ * "In-memory record"). */
 var PROBE_UIDS = [0, 87072, 139585, 27135, 124625, 169578];
 
 /* Read the global float constant _DAT_08e98580, which scales the "flag"

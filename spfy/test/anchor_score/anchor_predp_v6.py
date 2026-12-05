@@ -49,7 +49,7 @@ Then the cost stack from FUN_08e8ce60:
 """
 import os
 import json, glob, os, struct, sys
-sys.path.insert(0, "/home/wags/ctmp")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cklx_ckls_parse as parser  # noqa: E402
 import ccos_parse  # noqa: E402
 import vcf_parse  # noqa: E402

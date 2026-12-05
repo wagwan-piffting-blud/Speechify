@@ -31,7 +31,7 @@ This script unifies the three by:
          and engine's predec-walked + anchor-expanded path, also only
          over structure-matching phrases.
      A "positional-aligned" slot-fidelity % over ALL phrases is also
-     printed for backward-compat diffing against RESUME.md numbers.
+     printed for backward-compat diffing against older recorded numbers.
 
 Both hand-FE (64-bit) and hosted-FE (32-bit) builds are driven the same
 way: SPFY_FIRST_PHRASE_ONLY=1 alone is sufficient because both code paths
@@ -56,8 +56,7 @@ Common flags:
   --quiet                 suppress per-phrase lines, only print totals
 
 The script does NOT build. It will fail loudly if --exe doesn't exist;
-build first with one of /home/wags/ctmp/build32.bat or /home/wags/ctmp/build64_handfe.bat
-(see RESUME.md).
+build first with one of /home/wags/ctmp/build32.bat or /home/wags/ctmp/build64_handfe.bat.
 """
 
 from __future__ import annotations

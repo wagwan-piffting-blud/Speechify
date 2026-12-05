@@ -1,0 +1,39 @@
+{"id": "rate_wx_base", "mode": "text", "text": "The national weather service has issued a warning.", "tags": ["rate", "baseline"]}
+{"id": "rate_pan_base", "mode": "text", "text": "The quick brown fox jumps over the lazy dog.", "tags": ["rate", "baseline"]}
+{"id": "rate_hi_base", "mode": "text", "text": "Hello, world.", "tags": ["rate", "baseline"]}
+{"id": "rate_num_base", "mode": "text", "text": "It is seventy two degrees at four thirty.", "tags": ["rate", "baseline"]}
+{"id": "rate_wx_rp33", "mode": "text", "text": "\\!rp33 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp50", "mode": "text", "text": "\\!rp50 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp67", "mode": "text", "text": "\\!rp67 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp75", "mode": "text", "text": "\\!rp75 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp90", "mode": "text", "text": "\\!rp90 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp110", "mode": "text", "text": "\\!rp110 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp125", "mode": "text", "text": "\\!rp125 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp150", "mode": "text", "text": "\\!rp150 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp200", "mode": "text", "text": "\\!rp200 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp250", "mode": "text", "text": "\\!rp250 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rp300", "mode": "text", "text": "\\!rp300 The national weather service has issued a warning.", "tags": ["rate", "sweep", "rp"]}
+{"id": "rate_wx_rd50", "mode": "text", "text": "\\!rd50 The national weather service has issued a warning.", "tags": ["rate", "rd"]}
+{"id": "rate_wx_rd150", "mode": "text", "text": "\\!rd150 The national weather service has issued a warning.", "tags": ["rate", "rd"]}
+{"id": "rate_wx_rd300", "mode": "text", "text": "\\!rd300 The national weather service has issued a warning.", "tags": ["rate", "rd"]}
+{"id": "rate_wx_rp100", "mode": "text", "text": "\\!rp100 The national weather service has issued a warning.", "tags": ["rate", "arm"]}
+{"id": "rate_wx_rpr", "mode": "text", "text": "\\!rpr The national weather service has issued a warning.", "tags": ["rate", "arm"]}
+{"id": "rate_wx_rdr", "mode": "text", "text": "\\!rdr The national weather service has issued a warning.", "tags": ["rate", "arm"]}
+{"id": "rate_wx_vp100", "mode": "text", "text": "\\!vp100 The national weather service has issued a warning.", "tags": ["rate", "control"]}
+{"id": "rate_span_mid", "mode": "text", "text": "The national weather \\!rp50 service has issued \\!rpr a warning.", "tags": ["rate", "span"]}
+{"id": "rate_span_two", "mode": "text", "text": "\\!rp150 The national weather \\!rp75 service has issued a warning.", "tags": ["rate", "span"]}
+{"id": "rate_span_tail", "mode": "text", "text": "The national weather service has \\!rp200 issued a warning.", "tags": ["rate", "span"]}
+{"id": "rate_pau_base", "mode": "text", "text": "The national weather service \\!p500 has issued a warning.", "tags": ["rate", "pause"]}
+{"id": "rate_pau_rp50", "mode": "text", "text": "\\!rp50 The national weather service \\!p500 has issued a warning.", "tags": ["rate", "pause"]}
+{"id": "rate_pau_rp200", "mode": "text", "text": "\\!rp200 The national weather service \\!p500 has issued a warning.", "tags": ["rate", "pause"]}
+{"id": "rate_plos_base", "mode": "text", "text": "Pat kept a big packet of taped tickets.", "tags": ["rate", "plosive", "baseline"]}
+{"id": "rate_plos_rp50", "mode": "text", "text": "\\!rp50 Pat kept a big packet of taped tickets.", "tags": ["rate", "plosive"]}
+{"id": "rate_plos_rp200", "mode": "text", "text": "\\!rp200 Pat kept a big packet of taped tickets.", "tags": ["rate", "plosive"]}
+{"id": "rate_pan_rp50", "mode": "text", "text": "\\!rp50 The quick brown fox jumps over the lazy dog.", "tags": ["rate", "breadth"]}
+{"id": "rate_pan_rp200", "mode": "text", "text": "\\!rp200 The quick brown fox jumps over the lazy dog.", "tags": ["rate", "breadth"]}
+{"id": "rate_hi_rp50", "mode": "text", "text": "\\!rp50 Hello, world.", "tags": ["rate", "breadth"]}
+{"id": "rate_hi_rp200", "mode": "text", "text": "\\!rp200 Hello, world.", "tags": ["rate", "breadth"]}
+{"id": "rate_num_rp50", "mode": "text", "text": "\\!rp50 It is seventy two degrees at four thirty.", "tags": ["rate", "breadth"]}
+{"id": "rate_num_rp200", "mode": "text", "text": "\\!rp200 It is seventy two degrees at four thirty.", "tags": ["rate", "breadth"]}
+{"id": "rate_oct_base", "mode": "text", "text": "Here is the 11 a.m. Mountain Standard Time observation for Phoenix on Tuesday, October 20th. At Sky Harbor, it was fair.", "tags": ["rate", "baseline", "ffff"]}
+{"id": "rate_oct_rp85", "mode": "text", "text": "\\!rp85 Here is the 11 a.m. Mountain Standard Time observation for Phoenix on Tuesday, October 20th. At Sky Harbor, it was fair.", "tags": ["rate", "ffff"]}

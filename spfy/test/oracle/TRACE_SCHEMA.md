@@ -1,360 +1,182 @@
-# Stage trace JSONL schema
+# Vendor trace JSONL schema
 
-The native build (compiled with `-DSPFY_TRACE=1`) and the Frida hooks both
-emit JSONL traces in a shared schema. Each line is one record. `type`
-identifies the stage; the rest of the fields are stage-specific.
+Records written by the Frida hooks in `viz/frida_hooks/` while they run
+inside the vendor `Speechify.exe`, as `run_frida_capture.py` stores them. This
+schema is for vendor traces only. spfy's own trace (`spfy_synth_trace
+--trace-stream`) is a different stream with different records (`meta`,
+`phrase`, `word`, `slot`, `cand`, `viterbi`, `pick`, `unit`, `done`, and the
+`s2m_*` events); it is described in `SPFY_README.md`, "The trace stream".
 
-Files live under `spfy/test/oracle/traces/<hook_name>/<entry_id>.jsonl`
-on the oracle side; the native side writes to whatever path is passed to
-`spfy_synth_set_trace`.
+`schema_check.py` checks these records; its `SCHEMAS` dict is the transcription
+of this file and holds the required fields of each type. Checked against the
+hook sources and the local traces (2,534 files, 0 malformed) on 2026-12-05.
 
-## Common envelope
+## Files
 
-Every record has at least:
+- `traces/<hook>/<entry_id>.jsonl`: one file per hook and corpus entry.
+- `traces_master*/<entry_id>.jsonl`: the unified capture
+  (`run_frida_capture.py --hook master`) that `master_spfy_parity.py` reads:
+  the records of six hooks (`wsola_buffer`, `prsl_slot`, `cart_walks_safe`,
+  `inner_scorer`, `viterbi_dp`, `anchor_components`) in one file, each with
+  `hook_origin` (the hook's name), `master_seq` (a counter across all hooks in
+  send order) and, for records that arrived in a batch, `sub_idx` (position in
+  the batch).
 
-```json
-{ "type": "<stage>", ... }
-```
+Both are maintainer-local (ignored by git). Hooks send `<type>_batch` messages;
+the capture script unrolls them, so files hold only the per-record form.
+Pointer-valued fields (`this_ptr`, `*_ptr`, `forest`, ...) are addresses in the
+traced process, useful only for correlating records of one run.
 
-Batched send() messages from Frida (`hash_probe_batch` etc.) are
-unfurled by `run_frida_capture.py` into per-sample `<stage>` records
-when the JSONL is written. Hosts reading these files see only the
-unfurled form.
+## wsola_in
 
-## hash_probe (closes gap #1)
-
-One record per join-cost hash table probe.
-
-```json
-{
-  "type": "hash_probe",
-  "n":         12345,           // running probe count this utterance
-  "uid_left":  139245,          // candidate predecessor (eax)
-  "uid_right": 128126,          // candidate successor   (ebx, verification key)
-  "esi":       "0x4c44308",     // hex; (esi - cellsBase) / 8 = rows[uid_right]
-  "stored":    128126,          // cells_A[rows[uid_right] + uid_left]
-  "hit":       true,            // stored === uid_right
-  "cost":      0.5812           // f32 join cost on hit; null on miss
-}
-```
-
-Ground truth for verifying our C `usel/hash.c` matches the engine.
-
-## prsl_lookup (closes gaps #5, #6)
-
-One record per PRSL triphone-context query.
+One per utterance handed to WSOLA (`wsola_buffer_hook.js`): the units actually
+emitted. The gate's EMITTED UNITS stage reads it.
 
 ```json
-{
-  "type": "prsl_lookup",
-  "n":      1,
-  "args": {
-    "ecx":     266533104,   // PRSL object (this)
-    "edx":     4001,        // possibly the triphone key
-    "esp+4":   58257328,    // ... raw stack args ...
-    "esp+8":   46886936,
-    "esp+12":  149429405,
-    "esp+16":  58257328,
-    "esp+20":  58257328,
-    "esp+24":  46484984
-  },
-  "retval": 44356353        // probably output buffer ptr; TBD
-}
+{"type": "wsola_in", "utt": 1, "n_units": 46,
+ "units": [{"uid": 0, "lp": 1, "dl": 0}, {"uid": 63179, "lp": 6, "dl": 0}, ...]}
 ```
 
-## wsola_in / wsola_out (gap #3)
+## prsl_slot
 
-Per WSOLA call:
+One per half-phone slot, at the leave of `FUN_08e91dc0` (`USelNetwork::AddUnit`)
+(`prsl_slot_hook.js`): the preselection context and candidate pool.
 
 ```json
-{
-  "type": "wsola_in",
-  "utt":  1,
-  "n_units": 12,
-  "units": [
-    {"uid": 0,      "lp": 1, "dl":   0},   // leading silence
-    {"uid": 87072,  "lp": 1, "dl":   0},
-    {"uid": 158634, "lp": 2, "dl":   0},
-    {"uid": 158635, "lp": 0, "dl":  31},
-    ...
-    {"uid": 169578, "lp": 1, "dl":   0}    // terminal silence
-  ]
-}
-{
-  "type": "wsola_out",
-  "utt":  1,
-  "retval": 58412136,       // output buffer ptr (suspected)
-  "obj_probe": { "+0x0": ..., "+0x4": ... }  // candidate field offsets
-}
+{"type": "prsl_slot", "n": 1, "slot": 0, "this_ptr": 18148512,
+ "caller_addr": "0x8e92177", "n_cands": 1, "ctx": [64, 64, 64, 70, 44], "uids": [0]}
 ```
 
-## fe_tokens (FE track gap #10)
+`ctx` is the five phone IDs at slot-4, slot-2, slot, slot+2, slot+4. A record
+whose struct could not be read carries only `n`, `slot`, `this_ptr`,
+`caller_addr`, and fails the check.
 
-Per USel orchestrator entry; raw arg dump for offline decode.
+## inner_scorer
+
+One per slot at `FUN_08e88de0` (`USelNetworkSlice::all_half_phone_costs`)
+(`inner_scorer_hook.js`).
+
+| field | meaning |
+|---|---|
+| `n`, `slot`, `this_ptr`, `net_ptr` | call count, slot, slice and network pointers |
+| `sp_target` | the five SP target indices (rows into the five proscost matrices) |
+| `emph` | `{idx, flag, weight_8c, dat_857c}` emphasis inputs |
+| `weights` | `{sp[5], f0, d, flag, ccos, w_4c, miss_f0}` from the slice's weight struct |
+| `cand_totals` | `[[uid, total], ...]` after scoring |
+| `cand_components` | `[[d, f0, sp, ccos], ...]` per candidate |
+| `cand0_bytes`, `cand0_bytes_enter` | raw first candidate entry, slots 0-1 only |
+
+The hook writes 1 to the weight struct's byte at +0xc once per session so the
+engine stores the per-component costs (`cand_components`); this is a debug
+store on per-utterance scratch and does not change the totals. The same hook
+also sends one-off side records (`flag_const`, `join_consts`, `hp_class_remap`,
+`ccos_cell_probe`, ...), which the checker reports as unknown types.
+
+## cart_walk
+
+One per CART walk (`cart_walks_safe_hook.js`, written to `traces/cart_walks/`).
 
 ```json
-{
-  "type": "fe_tokens",
-  "probe": {
-    "call":  1,
-    "ecx":   46656512,
-    "stack": { "esp+4": ..., "esp+8": ..., ... },
-    "blocks": {
-      "@0x2c7ec00": [200,164,161,2, ...],   // 0x40 byte hex dump
-      ...
-    }
-  }
-}
+{"type": "cart_walk", "n": 1, "tree": "durt", "slot": 0, "phone_idx": 32,
+ "questions": [], "leaf_mean": 192.51, "leaf_var": 0.09697}
 ```
 
-## ulaw_pair (gap #7) -- KNOWN ZERO ON CURRENT ENGINE
+`questions` is empty: the hook that recorded the visited questions
+(`cart_walks_hook.js`) hooked inside the scoring loop, crashed the server, and
+was retired 2026-05-05. Only the 32 seed entries' old captures have them.
 
-When generated:
+## cart_walker_args
+
+One per CART walker entry (`cart_walker_args_hook.js`): the feature values the
+walker can test.
 
 ```json
-{
-  "type": "ulaw_pair",
-  "sym":  "SWIttsAudioCvtUlawToL16",
-  "pairs": [
-    { "in_byte": 0,   "out_s16": -32124 },
-    { "in_byte": 255, "out_s16":      0 },
-    ...
-  ]
-}
+{"type": "cart_walker_args", "n": 1, "tree": "durt", "slot": 0, "phone_idx": 32,
+ "forest": 47093320, "ecx": 1, "ebx": 32,
+ "q1": 1, "q2": 2, "q3": 32, "q4": 5, "q5": 1, "q7": 0, "q8": 4, "q9": 5}
 ```
 
-See [ulaw_lut_dump.js](../../../viz/frida_hooks/ulaw_lut_dump.js) for the
-known-issue note: the export is exported but not called during typical
-synthesis paths. Likely needs an alternate hook inside SWIttsWsola.dll.
+`phone_idx` is null for `f0tr` (one tree); `q3`, `q4`, `q5`, `q9` are 0 for
+`f0tr` and `q7` is 0 for `durt`.
 
-## prsl_slot [ACTIVE - covers all 200 phrases]
+## inner_scorer_durt
 
-One record per PRSL preselection (`FUN_08e91dc0` = `USelNetwork::AddUnit` entry).
+One per call to the duration CART walker `FUN_08e87d90` made from the inner
+scorer (`inner_scorer_durt_hook.js`).
 
 ```json
-{
-  "type":      "prsl_slot",
-  "utt":       1,
-  "slot":      0,
-  "ctx":       [123, 45, 67],
-  "n_pool":    47,
-  "pool":      [169578, 158634, ...],
-  "sp_target": [0.123, 0.456, ...]
-}
+{"type": "inner_scorer_durt", "n": 132, "utt": 0, "slot": 65,
+ "node_addr": "0x4c44308", "mean": 136.918, "inv_std": 0.0693761}
 ```
 
-Required fields (typed): `utt: int`, `slot: int`, `ctx: list[int] (len 3)`,
-`n_pool: int`, `pool: list[int]`, `sp_target: list[float] | null`.
+## viterbi_enter / viterbi_leave
 
-Producer hook: `viz/frida_hooks/prsl_slot_hook.js`.
+One pair per utterance at `FUN_08e8b620` (`USelGraph::ViterbiWithJoinCache`)
+(`viterbi_dp_hook.js`): the whole candidate graph before and after the DP.
 
-## cart_walks [RETIRED - seed-32 only]
+| field | meaning |
+|---|---|
+| `stage` | `enter` or `leave` |
+| `n_call`, `this_ptr`, `n_slots` | |
+| `slots` | per slot: `slot`, `slice_ptr`, `n_cands`, `n_preds`, `preds`, and `cands`: `i`, `cand_ptr`, `uid`, `join_key`, `c68`, `c78`, `c6c`, plus `pre_dp` and `cur_20` on enter, or `dp_20`, `predec`, `pre_dp` on leave. A slot that could not be read carries `error`. |
+| `best_slot`, `best_idx` | leave only: the end of the best path |
+| `chosen_path` | leave only: the path the hook walked back from there |
 
-Historical per-question CART walk dispatch records, retained for the
-seed-32 traces only.
+The gate's PATH UID stage walks `predec` back from the last slot's best
+candidate itself rather than trusting `chosen_path`.
+
+## anchor_components
+
+One per call to the anchor cost driver `FUN_08e8ce60`
+(`anchor_components_hook.js`).
+
+`frame`: `n_call`, `type` (2 syllable, 4 word), `first_hp`, `last_hp`,
+`anchor_slot`, `net`, `w_3c`, `voice_d0_gate`, `voice_cc_gate`, `events` (the
+candidate's cost at each component's entry, so each component is a
+difference), `n_kept`, `final_cands`. `stats`: the hook's call counters.
+
+## ccos_apply
+
+One per call to `FUN_08e8adc0`, the `ccos` context-cost reduction
+(`ccos_apply_hook.js`); inputs at entry, survivors at leave.
 
 ```json
-{
-  "type":      "cart_walks",
-  "utt":       1,
-  "slot":      0,
-  "tree":      "durt"|"f0tr",
-  "leaf_id":   123,
-  "questions": [{"qid": 7, "ans": 1}, ...]
-}
+{"type": "ccos_apply", "n_call": 42, "type_arg": 4, "first_hp": 2, "last_hp": 5,
+ "group_idx": 0, "cklx_match_idx": 1, "n_input": 87, "n_kept": 23,
+ "cost_w_44": 0.5, "anchor_max_syl": 0.7, "anchor_slope_syl": 0.005,
+ "anchor_max_word": 0.7, "anchor_slope_word": 0.005,
+ "cands": [{"idx": 0, "cost": 0.012345, "s_first_uid": 26214, "s_last_uid": 26217}, ...]}
 ```
 
-Required fields (typed): `utt: int`, `slot: int`, `tree: str`,
-`leaf_id: int`, `questions: list[dict]`.
+`type_arg` is 2 (syllable) or 4 (word). `cost` is the reduction applied to the
+candidate: `(cell_a + cell_b + cell_c + cell_d) * cost_w_44` on an hp-class
+match, `10000.0` on a mismatch (the histogram prune usually drops those).
+`s_first_uid` / `s_last_uid` are the candidate pair's end units (-1 if
+unreadable), resolved as:
 
-Hook RETIRED 2026-05-05 (mid-instruction hot-path; 4 historical
-Speechify.exe kills). Schema retained for the seed-32 traces; new corpus
-phrases are NOT captured with this hook. New phrases use
-`cart_walker_args` instead - see next section. Per CONTEXT.md D-15.
-
-Producer hook: `viz/frida_hooks/cart_walks_hook.js` (retired; seed-32
-captures only).
-
-## cart_walker_args [ACTIVE - covers all 200 phrases; substitute for cart_walks per D-15]
-
-Per-slot CART feature inputs. Active substitute for the retired
-`cart_walks` hook on the 168 new corpus phrases.
-
-```json
-{
-  "type":  "cart_walker_args",
-  "utt":   1,
-  "slot":  0,
-  "tree":  "durt"|"f0tr",
-  "args":  {"phone_id": 23, "stress": 1, "is_voiced": 1, ...}
-}
 ```
-
-Required fields (typed): `utt: int`, `slot: int`, `tree: str`,
-`args: dict`.
-
-Producer hook: `viz/frida_hooks/cart_walker_args_hook.js`.
-
-## inner_scorer [ACTIVE - covers all 200 phrases]
-
-Per-slot SP target hook from M3.4e. One record per
-`USelNetworkSlice::all_half_phone_costs` entry.
-
-```json
-{
-  "type":      "inner_scorer",
-  "utt":       1,
-  "slot":      0,
-  "uid":       169578,
-  "tc":        0.5812,
-  "components":{"f0": 0.12, "dur": 0.34, "sp": 0.41, "anchor": 0.0}
-}
-```
-
-Required fields (typed): `utt: int`, `slot: int`, `uid: int`,
-`tc: float`, `components: dict | null`.
-
-Producer hook: `viz/frida_hooks/inner_scorer_hook.js`.
-
-## inner_scorer_durt [ACTIVE - added by plan 02-05 D-17 Path R]
-
-One record per call to `FUN_08e87d90` (the binary CART walker the engine
-uses INSIDE the inner-scorer for duration target prediction). Captures
-the leaf-node `(mean, inv_std)` floats - the engine's preselect-time
-durt CART output, which is conceptually the same prediction
-`cart_walks_hook.js` instruments for synth-time, but evaluated at the
-preselect call site (`FUN_08e88de0`).
-
-```json
-{
-  "type":      "inner_scorer_durt",
-  "n":         132,
-  "utt":       0,
-  "slot":      65,
-  "node_addr": "0x4c44308",
-  "mean":      136.918,
-  "inv_std":   0.0693761
-}
-```
-
-Required fields (typed): `utt: int`, `slot: int`, `mean: float`,
-`inv_std: float`.
-
-`node_addr` is the leaf-node address (for cross-reference with voice
-memory). `n` is the running call count.
-
-Slot tracking is via a parallel `Interceptor.attach` on `FUN_08e88de0`
-(the InnerScorer caller) inside the same hook script - its `esp+8` arg
-is the slot, set on entry and read by the immediately-following
-durt-CART call.
-
-Producer hook: `viz/frida_hooks/inner_scorer_durt_hook.js`.
-
-## fe_tree [ACTIVE - covers all 200 phrases]
-
-Utterance tree dump (Word/Syl/Phone IRs + POS) from M3.4r Phase B1.
-One record per utterance.
-
-```json
-{
-  "type": "fe_tree",
-  "utt":  1,
-  "words": [
-    {"text": "hello", "pos": "interj", "syllables": [
-       {"phones": [{"name": "hh", "stress": 0, "accent": 0}, ...]}
-    ]},
-    ...
-  ]
-}
-```
-
-Required fields (typed): `utt: int`, `words: list[dict]`.
-
-Producer hook: `viz/frida_hooks/fe_tree_hook.js`.
-
-## viterbi_dp [ACTIVE - covers all 200 phrases]
-
-Per-utterance DP entry/leave + per-slot best_idx records from M3.4r.
-Two record subtypes are interleaved in the same file, distinguished by
-`phase`:
-
-```json
-{"type": "viterbi_dp", "phase": "enter", "utt": 1, "n_slots": 47}
-{"type": "viterbi_dp", "phase": "leave", "utt": 1, "best_score": -123.4}
-{"type": "viterbi_dp", "phase": "slot",  "utt": 1, "slot": 0, "best_uid": 169578, "best_idx": 3, "best_cost": 1.23}
-```
-
-Required fields (typed): `utt: int`, `phase: str (enter|leave|slot)`.
-Per-phase additional required fields:
-- `phase == "enter"`: `n_slots: int`.
-- `phase == "leave"`: `best_score: float`.
-- `phase == "slot"`:  `slot: int`, `best_uid: int`, `best_idx: int`,
-  `best_cost: float`.
-
-Producer hook: `viz/frida_hooks/viterbi_dp_hook.js`.
-
-## ccos_apply [ACTIVE - added by plan 02-02 D-05]
-
-One record per call to `FUN_08e8adc0` (USelNetwork CCOS context-cost
-reduction). Function-entry hook captures inputs; function-leave hook
-walks the populated `cost_array_out` / `idx_array_out` arrays for the
-n_kept survivors after the engine's histogram-based dynamic prune.
-
-```json
-{
-  "type":           "ccos_apply",
-  "n_call":         42,
-  "type_arg":       4,                 // 2=Syl, 4=Word
-  "first_hp":       2,                 // anchor first HP idx (param_9)
-  "last_hp":        5,                 // anchor last HP idx (ECX)
-  "group_idx":      0,                 // per-anchor group iter (param_8)
-  "cklx_match_idx": 1,                 // lex-match iter (EDX)
-  "n_input":        87,                // candidates before histogram prune
-  "n_kept":         23,                // EAX = local_114 = survivors
-  "cost_w_44":      0.5,               // weight+0x44 (CCOS_WEIGHT)
-  "anchor_max_syl":    20.0,           // weight+0x54 = local_10c when type_arg=2
-  "anchor_slope_syl":  0.5,            // weight+0x58 = local_108 when type_arg=2
-  "anchor_max_word":   30.0,           // weight+0x5c = local_10c when type_arg=4
-  "anchor_slope_word": 0.5,            // weight+0x60 = local_108 when type_arg=4
-  "cands": [
-    {"idx": 0, "cost": 0.012345, "s_first_uid": 26214, "s_last_uid": 26217},
-    {"idx": 3, "cost": 10000.0,  "s_first_uid": 46287, "s_last_uid": 46290},
-    ...
-  ]
-}
-```
-
-Per-cand `s_first_uid` / `s_last_uid` are the engine cand-pair endpoints
-(`-1` if any pointer in the resolution chain is unreadable). Resolved via:
-```
-pair_idx   = match_list[cand.idx]                   // match_list = *(int*)(voice+0x9c[group_idx*0x1c+0x18] + cklx_match_idx*0xc + 8)
-pair_entry = pair_table + pair_idx * 0xc            // pair_table = *(int*)(voice+0x98 + group_idx*4)
+pair_idx   = match_list[cand.idx]          // match_list = *(int*)(voice+0x9c[group_idx*0x1c+0x18] + cklx_match_idx*0xc + 8)
+pair_entry = pair_table + pair_idx * 0xc   // pair_table = *(int*)(voice+0x98 + group_idx*4)
 s_first    = *(int*)(pair_entry + 4)
 s_last     = *(int*)(pair_entry + 8)
 ```
 
-Per-cand `cost` is the engine's CCOS reduction value applied to that
-candidate's TC at offset +0x2c by the caller (`FUN_08e8ce60`):
-- HP-class match: `cost = (cell_a + cell_b + cell_c + cell_d) * cost_w_44`
-  where the 4 cells are looked up from per-(hp_class, slot) tables addressed
-  via `voice+0x610` (ccos_meta) and ctx-byte indices from `voice+0xc0` /
-  `voice+0xc4` (one of the two paths is taken based on `voice+0xc0` null
-  gating).
-- HP-class mismatch: `cost = 10000.0f` (sentinel; the histogram prune
-  typically drops these entries).
+## Older capture types
 
-Required fields (typed): `n_call: int`, `type_arg: int`, `first_hp: int`,
-`last_hp: int`, `group_idx: int`, `cklx_match_idx: int`, `n_input: int`,
-`n_kept: int`, `cost_w_44: float`, `cands: list[dict]`.
+Hooks retired or kept only for the captures they already made:
 
-Producer hook: `viz/frida_hooks/ccos_apply_hook.js`.
+- `hash_probe` (`hash_lookup_hook.js`, retired: it hooked inside the Viterbi
+  loop): one per join-table probe, `n`, `uid_left`, `uid_right`, `esi` (hex),
+  `stored`, `hit`, `cost` (null on a miss). Ground truth for
+  `spfy/src/usel/hash.c`.
+- `prsl_lookup` (`prsl_lookup_hook.js`): once per utterance, raw `args`
+  registers and stack slots and `retval`.
+- `fe_tokens` (`fe_token_hook.js`): raw `probe` of the USel orchestrator entry
+  (`call`, `ecx`, `stack`, hex `blocks`).
+- `fe_tree` (`fe_tree_hook.js`): once per utterance, the FE's relation heads
+  (`relations`: name to pointer) and every item (`irs`: `rel`, `ir`, `shared`,
+  `relhdr`, `next`, `prev`, `parent`, `daughter`, `feat`), with `n_call`,
+  `utt_ptr`, `n_irs`.
 
-*Last updated: 2026-05-09 - added ccos_apply for plan 02-02 D-05/D-07.*
-
-## How the native side emits this
-
-Native build with `-DSPFY_TRACE=1` calls `spfy_trace_event(stage, json)`
-from `src/common/log.c`. Each call produces one JSONL line via the FILE*
-set with `spfy_trace_set_sink(fp)`. As stages get implemented, they
-will emit these record types so `test/diff/stage_compare.py` can
-field-by-field compare native vs oracle.
+Other hooks in `viz/frida_hooks/` write their own one-off record types; read the
+hook before using its output.

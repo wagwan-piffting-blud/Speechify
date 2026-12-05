@@ -1,16 +1,20 @@
 ; spfy_setup.iss - Inno Setup script for Speechify (spfy)
 ;
 ; Builds a Windows installer that:
-;   1. Drops binaries (spfy_sapi.dll, spfy_sapi64.dll, spfy_synth.exe) into
-;      Program Files\Speechify
-;   2. Drops shared FE data (hpclass + fe_tables + symbol table) into
-;      %USERPROFILE%\Documents\Speechify\spfy\ - that's the layout
-;      spfy_sapi.dll's path resolution expects (see get_project_root in
-;      spfy/src/sapi/spfy_sapi.c).
+;   1. Drops binaries into Program Files\Speechify: spfy_sapi.dll,
+;      spfy_sapi64.dll (x64 build only), spfy_synth.exe, spfy_update.exe,
+;      spfy_gui.exe (with /DWithGui), refresh_voices.bat, spfy.ico and the
+;      docs (SPFY_README.md, SPEECHIFY_2_FINDINGS.md,
+;      SPEECHIFY_4_FINDINGS.md).
+;   2. Drops the Tom voice (and his pitch marks) into
+;      %USERPROFILE%\Documents\Speechify\en-US\tom\, never overwriting and
+;      never uninstalling it. No FE data is installed: the engine and the
+;      SAPI DLL carry it embedded.
 ;   3. Registers the 32-bit SAPI DLL via regsvr32. The DLL's own
 ;      DllRegisterServer writes both the 32- and 64-bit CLSID hives plus
 ;      voice tokens for every voice it auto-scans under
-;      %USERPROFILE%\Documents\Speechify\en-US\*.
+;      %USERPROFILE%\Documents\Speechify\<lang>\* (every folder shaped like
+;      a language tag: en-US, es-MX, fr-CA, ...).
 ;   4. On uninstall: deregisters cleanly (which removes voice tokens
 ;      from both registry views) and deletes the bundled binaries.
 ;
@@ -324,7 +328,7 @@ Source: "{#GuiDir}\spfy_gui.exe";              DestDir: "{app}"; Flags: ignoreve
 Source: "{#BuildDir}\src\update\spfy_update.exe"; DestDir: "{app}"; Flags: ignoreversion 32bit
 
 ; Helper batch - self-elevating regsvr32 wrapper for re-scanning the
-; en-US folder after the user drops new voice directories in. Bundled
+; voice folders after the user drops new voice directories in. Bundled
 ; so the Start Menu "Refresh SAPI Voices" shortcut and the post-install
 ; flow have something to point at.
 Source: "refresh_voices.bat"; DestDir: "{app}"; Flags: ignoreversion
@@ -428,6 +432,7 @@ Source: "{#SourceRoot}\en-US\tom\tom.vcf";      DestDir: "{userdocs}\Speechify\e
 
 ; --- Documentation (best-effort, not all repos will have these) ---
 Source: "{#SourceRoot}\SPFY_README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceRoot}\SPEECHIFY_2_FINDINGS.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceRoot}\SPEECHIFY_4_FINDINGS.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 ; ---------------------------------------------------------------------
@@ -447,11 +452,12 @@ Name: "{autodesktop}\Speechify"; Filename: "{app}\spfy_gui.exe"; \
 
 ; Primary user-facing action: re-scan the voices folder. The user runs
 ; this after dropping new voice folders (containing <name>.vin /
-; <name>8.vdb / <name>.vcf) into %USERPROFILE%\Documents\Speechify\
-; en-US\. The batch self-elevates via UAC and re-runs regsvr32.
+; <name>8.vdb / <name>.vcf) into %USERPROFILE%\Documents\Speechify\<lang>\
+; (en-US, es-MX, fr-CA, ...). The batch self-elevates via UAC and re-runs
+; regsvr32.
 Name: "{group}\Refresh SAPI Voices"; Filename: "{app}\refresh_voices.bat"; \
   WorkingDir: "{app}"; IconFilename: "{sys}\shell32.dll"; IconIndex: 238
-Name: "{group}\Open Voices Folder"; Filename: "{userdocs}\Speechify\en-US"; \
+Name: "{group}\Open Voices Folder"; Filename: "{userdocs}\Speechify"; \
   IconFilename: "{sys}\shell32.dll"; IconIndex: 4
 ; Console app, so it runs under cmd /k -- otherwise the window closes on the
 ; answer. --gui adds the tray balloon, which is what a screen-reader user

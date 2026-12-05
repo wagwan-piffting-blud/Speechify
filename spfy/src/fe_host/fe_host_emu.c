@@ -310,7 +310,7 @@ static char *hosted_fe_drain_tagged(hosted_fe_t *fe, const char *text) {
     }
     /* ⛔ Slot 44 (delegateB_call2) is NOT a second output stream. It shares
      * delegate-B's pointer through state[+0x2e0] instead of [+0x2dc]
-     * ("same delegate, different method", vtable_inventory.md), and drained
+     * ("same delegate, different method", spfy/src/host_emu/PROTOCOL.md), and drained
      * the same way as slot 42 it returns out_len 1 -- an empty string -- on
      * the first call. Probed 2026-09-04 while hunting the numeric segment
      * duration; the tagged text is the only stream the FE hands back. */

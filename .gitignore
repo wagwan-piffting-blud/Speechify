@@ -11,12 +11,15 @@ commands.txt
 *.log
 reveng/att/
 *.json*
-!tom_vin_structure.json
 !en-US/crysmara/build_tools/data/*.json
 !spfy/test/oracle/corpus.jsonl
+!spfy/test/oracle/corpus_*.jsonl
+!reveng/voice_cloning/tombwe/checkpoint/config.json
+!reveng/voice_cloning/tombwe/checkpoint/ava/config.json
 wav*
 !spfy/src/**/wav.c
 !spfy/src/**/wav.h
+!viz/static/js/waveform.js
 */*/transcripts
 ~*.*~
 **/__*__/
@@ -27,9 +30,6 @@ wav*
 !demos/**/*.wav
 !demos/manifest.json
 diagnostics/
-!reveng/voice_cloning/tom_16k/*.wav
-!reveng/voice_cloning/rvc_input_flashsr/
-!reveng/voice_cloning/rvc_input_flashsr/*.wav
 CMakeCache.txt
 **/*RESUME*.md
 **/*HANDOFF*.md

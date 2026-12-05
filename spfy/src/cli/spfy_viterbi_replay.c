@@ -27,8 +27,7 @@
  *      tells us how much join cost alone would steer us off the engine's
  *      path. A real M3.4 acceptance harness needs the engine's actual
  *      target features (FE-emitted halfphone target struct) which would
- *      come from a new function-entry Frida hook (gap captured in
- *      ../docs/RESUME.md).
+ *      come from a new function-entry Frida hook.
  *
  *   4. Run the pure Viterbi DP (src/usel/viterbi.c) with hash-based join
  *      cost. On hash miss the join cost falls back to JOIN_COST_OFFSET

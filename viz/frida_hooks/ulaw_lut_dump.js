@@ -6,10 +6,10 @@
  *
  * KNOWN ISSUE (2026-05-05): live capture against the running engine
  * produces zero (in_byte, out_s16) pairs for typical text synthesis.
- * SWIttsAudioCvtUlawToL16 is exported by SWIttsEngineUtil.dll (DLL_ANALYSIS
- * confirms), but the synthesis hot path appears to bypass it -- WSOLA
- * likely streams u-law bytes through its own decode path (consistent with
- * WSOLA owning audio output per DLL_ANALYSIS pipeline). Need to verify
+ * SWIttsAudioCvtUlawToL16 is exported by SWIttsEngineUtil.dll (see
+ * reveng/ENGINE.md "Pipeline"), but the synthesis hot path appears to bypass
+ * it -- WSOLA likely streams u-law bytes through its own decode path
+ * (consistent with WSOLA owning audio output). Need to verify
  * whether: (a) the export is mangled differently in this build,
  * (b) WSOLA has its own inline decode, or (c) the function is only
  * called for the 16kHz/test paths. Likely we'll need to hook inside

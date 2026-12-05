@@ -1,19 +1,42 @@
-# New static-analysis dataset for SWIttsFe-en-US.dll
+# Decompilation datasets: SWIttsFe-en-US.dll and SWIttsUSel.dll
 
-A new pipeline (Ghidra parallel-decompile → JSONL → SQLite + triage) produced
-a queryable dataset of the FE DLL. Use this in place of `reveng/ddl/*` for
-static exploration; treat the DDL clusters / handlers.csv as stale per user
-instruction.
+Frozen evidence from the static analysis of two vendor DLLs, made in May 2026
+before most of the engine was ported. Kept because spfy source comments and
+`reveng/` notes cite it; it is not regenerated and not maintained. Function
+names are Ghidra's auto names (`FUN_xxxxxxxx`) from that pass, not the names
+the project has assigned since; `spfy/src` comments and
+`spfy/src/host_emu/PROTOCOL.md` carry those. The DLLs themselves
+(`bin/SWIttsFe-en-US.dll`, `bin/SWIttsUSel.dll`) have not changed, so the
+addresses still hold.
 
-## Artifacts (CWD)
+| directory | DLL | functions | strings | tier-3 briefs |
+|---|---|---:|---:|---:|
+| `spfy/fe-decomp/` | `SWIttsFe-en-US.dll` (image base `07dd0000`) | 2,176 | 438 | 49 |
+| `spfy/usel-decomp/` | `SWIttsUSel.dll` (image base `08e80000`) | 375 | 611 | 17 |
 
-- `analysis.db` - SQLite (~18 MB). 2,176 functions with decompilation, 438
-  strings, 110k caller edges, 22k callee edges, 3.6k string refs.
-- `reports/summary.md` - triage summary.
-- `reports/tier3/*.md` - 38 per-function briefs (only seed-term matches; see
-  caveat below).
-- `tts_triage.py` - query CLI. Useful: `show <db> <addr>`, `grep <db> <term>`,
-  `stats <db>`.
+Each directory holds:
+
+- `analysis.db`: SQLite, the whole dataset (schema below). Open it read-only.
+- `reports/summary.md`: tier and tag counts, seed functions.
+- `reports/tier3/<address>_<name>.md`: one brief per tier-3 function:
+  signature, size, tags, callers, callees, string references and the
+  decompiled C.
+
+## How it was made
+
+1. A Ghidra script (`export_analysis_v2.java`, not in this repo) exported every
+   function's decompilation, call edges and string references to JSONL.
+2. `spfy/tts_triage.py` ran the pipeline over that export:
+   `ingest`, `tag`, `seed`, `neighbors`, `tier`, `report`, `brief`. Seeds come
+   from `DEFAULT_SEED_TERMS` in that file; tier 3 is "deep dive".
+
+The JSONL exports and the tier-2 LLM batches were never committed. The reports
+can be rebuilt from the committed database
+(`python spfy/tts_triage.py brief spfy/fe-decomp/analysis.db --out <dir>`),
+but nothing needs that: treat the committed reports as the record.
+
+`tts_triage.py` also queries a database directly:
+`stats <db>`, `grep <db> <term>`, `show <db> <address>`.
 
 ## Schema
 
@@ -25,66 +48,36 @@ callees(caller_addr, callee_name, callee_addr)
 string_refs(func_addr, instr_addr, target_addr, encoding, value)
 strings(address PK, length, type, xrefs, value)
 tags(func_addr, tag);  tiers(func_addr, tier, reason);  seeds(...)
+program(...);  neighborhood(...)
 ```
 
-Addresses: lowercase hex, no `0x` prefix.
+Addresses are lowercase hex without `0x`. Counts in `fe-decomp/analysis.db`:
+110,671 caller edges, 22,657 callee edges, 3,652 string references.
 
-## Triage findings worth knowing (NEW info from this pipeline)
+## What the FE briefs cover
 
-- Embedded **IBM KlattID v4.0 (1996/97)** formant synth at 0838xxxx–0838axxx.
-  Main loop FUN_0838a410 (7291 bytes). 317-byte default param struct at
-  `&DAT_084ad798` - likely the eciTSParam-style table for Klatt.
-- **DictionarySet / UserDict C++ class hierarchy.** All 19 method names leak
-  via `"Entering ClassName::method\n"` debug strings - see tier3 briefs.
-- **Voice constructor at FUN_0836dba0** builds an `audio_state` at
-  `voice+0x64` containing the literal `"audio.cdv"` filename and the 317-byte
-  Klatt param struct copied in. Single caller, near 08373378.
-- **Two-tier A/B declination prosody** (ADeclnScale/Level + BDeclnScale/Level)
-  + ToBI tones (bound_tone/phr_tone/nuc_tone) - strings present, but the
-  **consumers are NOT in tier3** (triage seed terms didn't include prosody
-  vocab). See unblock path below.
-- **Internal "Delta" subsystem** at FUN_0837f380 / 0837f580 / 0837fcc0 /
-  08380160 - strings include `DELTIO`, `"\ndelta insert [..."`, `delta project`.
-  Whether this interprets `enu.ddl` is unverified.
+| addresses | what |
+|---|---|
+| `0836b9f0`-`0836bba0` | inner functions of the FE object's DictionarySet vtable slots 27-38 (see `spfy/src/host_emu/PROTOCOL.md`) |
+| `0836fbf0`-`08371a40` | `UserDict::` and `DictionarySet::` methods, named from their `"Entering ClassName::method\n"` debug strings |
+| `0836dba0` | voice constructor: builds an `audio_state` at `voice+0x64` holding the literal `"audio.cdv"` and a 317-byte Klatt parameter struct |
+| `0837f380`-`08380160` | an internal "Delta" subsystem (strings `DELTIO`, `"\ndelta insert [..."`, `delta project`) |
+| `0838a0d0`-`0838a410` | an embedded IBM KlattID v4.0 (1996/97) formant synthesiser; main loop `FUN_0838a410` (7,291 bytes), default parameters at `DAT_084ad798` |
 
-## Unblocking 03-05 (intonation analyzer)
+The seed terms had no prosody vocabulary, so the A/B declination
+(`ADeclnScale` / `BDeclnScale`) and ToBI tone (`bound_tone`, `phr_tone`,
+`nuc_tone`) code is not among the briefs; query `string_refs` in
+`analysis.db` for it.
 
-The triage missed it - seed list didn't include intonation/declination
-vocabulary. Direct query:
+## USel briefs that spfy code refers to
 
-```sql
-SELECT f.address, f.size, COUNT(*) AS hits
-FROM functions f JOIN string_refs s ON s.func_addr = f.address
-WHERE LOWER(s.value) LIKE '%inton%'
-   OR LOWER(s.value) LIKE '%bound_tone%'
-   OR LOWER(s.value) LIKE '%phr_tone%'
-   OR LOWER(s.value) LIKE '%nuc_tone%'
-   OR LOWER(s.value) LIKE '%adecln%'
-   OR LOWER(s.value) LIKE '%bdecln%'
-   OR LOWER(s.value) LIKE '%midline%'
-   OR LOWER(s.value) LIKE '%rangeval%'
-GROUP BY f.address ORDER BY hits DESC, f.size DESC;
-```
-
-Largest functions in the binary, many string refs, all currently tier-1
-because of the seed-term gap (overlaps your previous cluster 38–41
-candidates):
-
-| Address | Size | String refs |
-|---|---:|---:|
-| 07e11857 | 23861 | many |
-| 07e2f95e | 23415 | 55 |
-| 07ed1f64 | 14170 | 30 |
-| 07ecb79a | 12525 | 28 |
-| 07ececd3 | 11757 | 24 |
-| 07ec8b4f | 10431 | 26 |
-| 07ed5bb2 |  8742 | 22 |
-| 07ec6f07 |  6680 | 19 |
-
-Cross-check candidates against `state_writes_full.csv` for writes to the
-prosody offsets (`0x86b`/`0x86f`/`0x873`/`0x883`/`0x887`) to filter.
-
-If no single function emerges, expect the analyzer to be split - common in
-this engine (the dictionary subsystem is fragmented across 19 functions).
-Build the local call-graph cluster around the strongest string-ref hit and
-look for a coherent set of co-callers.
+| brief | what |
+|---|---|
+| `08e857a0` | `load_chunky_index`, the VIN chunk-index loader (cited by `spfy/src/voice/unit_table.c`) |
+| `08e8adc0` | the `ccos` context-cost reduction with its histogram prune |
+| `08e8b620` | `USelGraph::ViterbiWithJoinCache`, the Viterbi over the `hash` join table |
+| `08e8ce60` | the anchor cost driver |
+| `08e8de20` | per-node mean target |
+| `08e8edd0` | the edge-frames join cost (no table lookup) |
+| `08e8fb20` | the duration extractor |
+| `08e90dc0` | FE-init defaults, including `MISSING_JOIN_COST` = 1000.0 |

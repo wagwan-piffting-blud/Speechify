@@ -14,7 +14,7 @@
  * writer symbol. The writer is in the DLL because ttsEngine/src/util was
  * shared with the offline voice compiler, which is the only thing that ever
  * called it. Contract recovered by decompilation - see
- * reveng/DLL_ANALYSIS.md section 9.
+ * reveng/FORMATS.md, "Write contract".
  *
  * Three details a naive implementation gets wrong:
  *   - Every byte goes through the cipher, including FOURCCs, chunk sizes and

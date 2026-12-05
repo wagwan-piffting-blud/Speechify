@@ -4,7 +4,7 @@
 # localise floating-point divergences between MSVC 7.1 and GCC/Clang SSE.
 #
 # Output produced under this toolchain is NOT expected to be byte-exact with
-# the Windows oracle. Use only via test/diff/locate_divergence.py.
+# the Windows oracle.
 
 set(CMAKE_SYSTEM_NAME      Linux)
 set(CMAKE_SYSTEM_PROCESSOR x86_64)

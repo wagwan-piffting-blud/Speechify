@@ -5,9 +5,9 @@ The VCF is ISO-8859-1 XML under a 2:1 nibble-substitution cipher, transcribed
 from spfy/src/voice/vcf_loader.c. Each plaintext byte becomes two cipher bytes
 (high nibble then low), each nibble through a 16-entry table.
 
-⚠ `reveng/vcf_edit.py` kills Speechify.exe on import and needs elevation. This
-does not: it is a pure file transform, so it can run against a copy while the
-server is up.
+⚠ The old `reveng/vcf_edit.py` (since removed) killed Speechify.exe on import
+and needed elevation. This does not: it is a pure file transform, so it can run
+against a copy while the server is up.
 
     py vb_vcfset.py --voice crstom2 --list
     py vb_vcfset.py --voice crstom2 --get MISSING_JOIN_COST

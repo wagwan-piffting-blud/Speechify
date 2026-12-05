@@ -1,5 +1,5 @@
 """fe_dur_step / fe_pau_target_ms (spfy/src/fe_host/fe_parse.c) in float32, for a pau of P ms starting at clock T ms.
-  python pau_target.py P T [T ...]"""
+  python fe_pau_target.py P T [T ...]"""
 import sys
 
 import numpy as np

@@ -34,7 +34,7 @@ if not exist "%GCC%"   ( echo error: gcc not found at "%GCC%"     & exit /b 1 )
 if "%SPFY_EMU_BUILD_DIR%"=="" set "SPFY_EMU_BUILD_DIR=C:\tmp\spfy_host_emu_build"
 set "BUILD_DIR=%SPFY_EMU_BUILD_DIR%"
 
-set "DLL_PATH=Speechify/bin/SWIttsFe-en-US.dll"
+set "DLL_PATH=%SCRIPT_DIR%\..\..\..\bin\SWIttsFe-en-US.dll"
 
 set "ACTION=%~1"
 if "%ACTION%"=="" set "ACTION=all"

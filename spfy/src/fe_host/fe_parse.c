@@ -1,5 +1,5 @@
 /* spfy/src/fe_host/fe_parse.c - recursive-descent parser for the
- * tagged-text FE output captured at host/PROTOCOL.md. */
+ * tagged-text FE output described in spfy/src/host_emu/PROTOCOL.md. */
 
 #include "fe_parse.h"
 #include "env.h"

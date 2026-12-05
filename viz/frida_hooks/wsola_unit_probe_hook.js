@@ -3,7 +3,7 @@
  * wsola_unit_probe_hook.js -- dump WsolaUnit + sub-unit + pmark data
  * at FUN_08EE2960 entry, for use deciding the PSOLA port scope.
  *
- * Per reveng/DLL_ANALYSIS.md, FUN_08EE2960 (Process Single Unit) is
+ * Per the old DLL notes (now reveng/ENGINE.md "WSOLA"), FUN_08EE2960 (Process Single Unit) is
  * called once per output unit during SWIttsWsolaConcat. Its arg2 is a
  * WsolaUnit struct (0x2c bytes) holding the per-unit synthesis state,
  * and the per-unit metadata struct used by the voiced-join precondition
@@ -95,7 +95,9 @@ Interceptor.attach(ADDR_FUN, {
             arg2:      arg2
         };
 
-        /* Dump WsolaUnit (arg2) per DLL_ANALYSIS layout:
+        /* Dump WsolaUnit (arg2) per the old notes' layout (this probe later
+         * showed +0x0c and +0x10 swapped: +0x0c is the first unit's
+         * local_pos, +0x10 the run's total length):
          *   [+0x08] unit_id
          *   [+0x0c] duration (WSOLA ticks)
          *   [+0x10] start position (WSOLA ticks)

@@ -1,6 +1,6 @@
 /* VCF loader: nibble-expansion cipher (2:1) + minimal XML scan.
  *
- * Cipher (confirmed via reveng/vcf_edit.py + DLL disassembly):
+ * Cipher (confirmed by DLL disassembly; reveng/FORMATS.md, "Cipher"):
  *   Each plaintext byte -> 2 cipher bytes: high nibble then low nibble,
  *   each nibble mapped through a 16-entry substitution table.
  *
@@ -20,8 +20,7 @@
  *   </SWIttsConfig>
  *
  * For M0a we use a hand-rolled scanner (no libexpat dep) that finds every
- * <param name="X"> ... <value>Y</value> ... </param> triple. This matches
- * the same behaviour as reveng/vcf_edit.py. M5+ may swap to libexpat for
+ * <param name="X"> ... <value>Y</value> ... </param> triple. M5+ may swap to libexpat for
  * stricter parsing if VCF schemas grow. */
 
 #include "voice.h"

@@ -1,6 +1,6 @@
 """Parser for VIN ckls + cklx chunks (PostScoringAdj chunk tables).
 
-Format from reveng/README_TECHNICAL.md (already documented).
+Format from reveng/FORMATS.md, "ckls and cklx".
 
 cklx: inverted index, key (text) -> posting_ids[]
 ckls: per-posting metadata, posting_id -> (span_start_uid, span_end_uid)

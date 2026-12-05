@@ -1,10 +1,14 @@
 # S4 — `hash`: the join-cost table
 
 The largest artefact in a voice: **22.1 MB of Tom, 21.0 MB of Jill** — around
-two thirds of the container. Nothing in the current toolchain generates it;
-`vb_hashio` / `vb_hash_apply` / `vb_hash_diag` read and patch. Until S4 is
-generative, a voice built from a new corpus carries the base voice's join
-costs.
+two thirds of the container. When this notebook was opened nothing generated it
+(`vb_hashio` / `vb_hash_apply` / `vb_hash_diag` only read and patch), and a
+voice built from a new corpus carried the base voice's join costs. By the end of
+2026-08-16 S4 was generative: `spfy/src/usel/hash_build.c` packs the table,
+`spfy/src/vb/edge_frames.c` and `spfy/src/vb/join_cost.c` compute the costs, and
+`spfy_vb_hashgen` / `spfy_vb_build` emit it (see "Build status" and "S4
+implemented and calibrated" below, and `spfy/src/vb/README.md`). The sections
+are dated entries, kept in the order they were written.
 
 Festival origin: `acost:build_disttabs` → `disttabs/<utype>.disttab`.
 
@@ -187,11 +191,12 @@ above.
 > engine picks** and leaves **0 of 15** renders byte-identical — worse than
 > using **no cost information at all** (17.1%).
 >
-> Its evidence was Exp 65: substituting a 12-dim MFCC boundary distance through
+> Its evidence was Exp 65 (March 2026; summarised in `reveng/HISTORY.md`):
+> substituting a 12-dim MFCC boundary distance through
 > a Frida code cave produced "byte-for-byte identical output". That experiment
 > **never demonstrated it could detect a change**. A result of "no difference"
-> from a harness with no positive control is not evidence of no difference —
-> see [[feedback_test_must_be_able_to_fail]]. The replacement harness carries
+> from a harness with no positive control is not evidence of no difference.
+> The replacement harness carries
 > both: a no-op arm that reproduces the vendor exactly (0 differing slots,
 > 15/15 byte-identical) and floor arms that move picks by 17–27%.
 
@@ -212,7 +217,7 @@ separate question, and the existing evidence says it is not where quality lives.
 
 ## Build status (2026-08-16)
 
-`src/usel/hash_build.{c,h}` packs a pair set into the table; `spfy_hash_roundtrip`
+`spfy/src/usel/hash_build.{c,h}` packs a pair set into the table; `spfy_hash_roundtrip`
 extracts a shipped voice's pair set by inverting the addressing rule, repacks it,
 and checks both semantics and bytes.
 
@@ -315,7 +320,7 @@ domain = { (l, l+1) : natural continuations }              cost 0, 9.0%
 The residual is the adjacency-compatibility restriction — the pair set is far
 smaller than the full prsl x prsl cross-product, because the Viterbi can only
 put two candidates adjacent when the left unit's right context matches the right
-unit's class. That logic already exists in-tree as `src/usel/build_graph.c`.
+unit's class. That logic already exists in-tree as `spfy/src/usel/build_graph.c`.
 
 #### ⛔ What "adjacency-compatible" actually means (CORRECTED 2026-08-16)
 
@@ -388,7 +393,7 @@ decides when to consult the cache (`*** Using join cache for joincost ***` vs
 `*** Using edge frames for joincost ***`, and `MISSING_JOIN_COST` when a lookup
 misses), so disassembling the lookup call sites in `SWIttsUSel.dll` would bound
 the domain from the consumer side. But H3 and H8 above answer that empirically,
-and the adjacency rule is already reimplemented in `src/usel/build_graph.c`.
+and the adjacency rule is already reimplemented in `spfy/src/usel/build_graph.c`.
 
 The honest summary: the remaining S4 unknown is a *policy the vendor chose*, not
 a *format we failed to read*, and policies leave no trace in a reader.
@@ -551,12 +556,14 @@ The one remaining free choice is **what goes in dims >= 2** — the vendor's
 spectral representation is not recoverable from the reader, since the reader only
 consumes floats. Per Exp 65 that choice is not where quality lives; matching the
 resulting distribution (floor ~0.28, median ~1.77, cap ~16) is what matters.
+(Superseded: Exp 65 was refuted later the same day, see the note under "What
+actually has to be reproduced" and "What the cost is actually worth, in PICKS".)
 
 ---
 
 ## S4 implemented and calibrated (2026-08-16)
 
-`src/vb/edge_frames.{c,h}` builds the frames, `src/vb/join_cost.{c,h}` computes
+`spfy/src/vb/edge_frames.{c,h}` builds the frames, `spfy/src/vb/join_cost.{c,h}` computes
 the cost, `spfy_vb_joincost` calibrates against the voice's own cached table.
 
 ### Frame construction
@@ -977,6 +984,9 @@ First application of the spine to a voice we built. `spfy_vb_hashgen
 
 ### ⛔⛔ Our tables were leaking GHOST CELLS, and nothing reported it
 
+(`vb_hash_pack.c` is the old packer in `reveng/spfy4/tools/voicebuild`,
+superseded by `spfy/src/usel/hash_build.c` and `spfy_hash_pack` /
+`spfy_vb_hashgen`; it is kept only as the record of this bug.)
 `vb_hash_pack.c` never initialises its cell array, and an unwritten cell reads
 back as key **0** — which is a valid `uid_right`. The cells that happen to fall
 inside row 0's readable window therefore **resolve**: the engine returns their
@@ -1058,5 +1068,5 @@ going from FAIL to PASS.
 non-continuation pair at one value, `c` no longer ranks joins against each
 other — it sets only how strongly the DP prefers a natural continuation (0)
 over a splice (`c`) over a miss (1000). `--const-cost` sweeps it. Nothing here
-has been to the ear yet; reels are at `/home/wags/ctmp/ab_s4_full`,
-`/home/wags/ctmp/ab_s4_domain` and `/home/wags/ctmp/ab_s4_cost`.
+had been to the ear when this was written; the A/B reels (full, domain-only,
+cost-only) were scratch files and no longer exist.

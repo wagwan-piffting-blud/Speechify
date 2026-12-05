@@ -789,6 +789,14 @@ jobs:
           fetch-depth: 1
           submodules: false
 
+      # Every SPFY_* variable the engine reads must be named in SPFY_README.md,
+      # and every one the README names must still be read somewhere. It reads
+      # source, not the build, so one leg is enough; it runs on the host,
+      # before the container.
+      - name: Check SPFY_* variables are documented
+        if: matrix.id == 'linux-x86_64'
+        run: python3 spfy/tools/check_env_doc.py
+
       # Kept for a leg that goes back to building on the runner itself. Every
       # Linux leg is containerised today, so this is currently inert -- a
       # container installs its own toolchain inside build_unix.sh, because one
@@ -969,6 +977,7 @@ jobs:
           # ⚠ This makes the 9-positional legacy CLI form unusable from the
           # tarball alone; the short form is the documented one.
           cp SPFY_README.md                        "${STAGE}/" || true
+          cp SPEECHIFY_2_FINDINGS.md               "${STAGE}/" || true
           cp SPEECHIFY_4_FINDINGS.md               "${STAGE}/" || true
           # Pitch marks for Speechify 4 mode (spfy_synth --s4). Analysis
           # metadata measured from the audio, not voice data, so these ship

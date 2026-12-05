@@ -24,7 +24,8 @@
  * dimensions = adding a new field to spfy_prosody_hint_t and a new
  * stage that propagates it. ~100 LOC per feature, not 100s.
  *
- * Engine downstream support (already RE'd; see DLL_ANALYSIS.md):
+ * Engine downstream support (already RE'd; see reveng/ENGINE.md,
+ * "Emphasis and ToBI"):
  * the Speechify engine's FUN_08e8a250 reads `word_prominence > 2`
  * and shifts f0tr/durt CART targets. Emitting `\!emph=strong/moderate
  * /reduced` in our FE output activates that machinery directly.

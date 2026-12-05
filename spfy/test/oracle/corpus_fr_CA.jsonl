@@ -1,0 +1,100 @@
+{"id": "fr_001", "mode": "text", "text": "Bonjour, comment allez-vous?", "tags": ["greeting", "nasal"]}
+{"id": "fr_002", "mode": "text", "text": "Un bon vin blanc pour le dîner.", "tags": ["nasal_multi"]}
+{"id": "fr_003", "mode": "text", "text": "Le petit garçon joue dans le jardin.", "tags": ["cedilla", "zh"]}
+{"id": "fr_004", "mode": "text", "text": "J'aime beaucoup la musique française.", "tags": ["zh", "liaison"]}
+{"id": "fr_005", "mode": "text", "text": "Il fait très froid ce matin.", "tags": ["uvular_r", "nasal"]}
+{"id": "fr_006", "mode": "text", "text": "Nous avons mangé au restaurant hier.", "tags": ["liaison", "nasal"]}
+{"id": "fr_007", "mode": "text", "text": "Ma sœur habite à Montréal.", "tags": ["oe", "nasal", "silent_h"]}
+{"id": "fr_008", "mode": "text", "text": "Les enfants jouent dans le parc.", "tags": ["liaison", "nasal"]}
+{"id": "fr_009", "mode": "text", "text": "Quelle heure est-il maintenant?", "tags": ["liaison", "nasal"]}
+{"id": "fr_010", "mode": "text", "text": "Je voudrais un café et un croissant.", "tags": ["nasal", "zh"]}
+{"id": "fr_011", "mode": "text", "text": "Le chat noir dort sur le canapé.", "tags": ["sh", "nasal"]}
+{"id": "fr_012", "mode": "text", "text": "Elle a acheté une nouvelle voiture.", "tags": ["liaison", "semivowel"]}
+{"id": "fr_013", "mode": "text", "text": "Nous partons en vacances demain.", "tags": ["nasal_multi", "liaison"]}
+{"id": "fr_014", "mode": "text", "text": "Il y a beaucoup de monde ici.", "tags": ["semivowel", "nasal"]}
+{"id": "fr_015", "mode": "text", "text": "Le professeur explique la leçon.", "tags": ["cedilla", "cluster"]}
+{"id": "fr_016", "mode": "text", "text": "Cette maison est vraiment magnifique.", "tags": ["nasal", "cluster"]}
+{"id": "fr_017", "mode": "text", "text": "Pouvez-vous répéter, s'il vous plaît?", "tags": ["liaison", "uvular_r"]}
+{"id": "fr_018", "mode": "text", "text": "Les oiseaux chantent au printemps.", "tags": ["liaison", "nasal", "semivowel"]}
+{"id": "fr_019", "mode": "text", "text": "J'ai oublié mon parapluie chez moi.", "tags": ["zh", "sh", "liaison"]}
+{"id": "fr_020", "mode": "text", "text": "Demain, nous irons voir un beau spectacle.", "tags": ["longer", "nasal", "liaison"]}
+{"id": "fr_021", "text": "Ma mère prépare le souper dans la cuisine.", "mode": "text"}
+{"id": "fr_022", "text": "Le train arrive à la gare à huit heures.", "mode": "text"}
+{"id": "fr_023", "text": "Les arbres de la forêt sont très grands.", "mode": "text"}
+{"id": "fr_024", "text": "Elle chante une belle chanson.", "mode": "text"}
+{"id": "fr_025", "text": "Nous habitons près de la rivière.", "mode": "text"}
+{"id": "fr_026", "text": "Le médecin a examiné le patient avec soin.", "mode": "text"}
+{"id": "fr_027", "text": "L'enseignante montre les mathématiques aux enfants.", "mode": "text"}
+{"id": "fr_028", "text": "J'ai acheté des fleurs pour ma grand-mère.", "mode": "text"}
+{"id": "fr_029", "text": "Le soleil brille fort au mois de juillet.", "mode": "text"}
+{"id": "fr_030", "text": "Demain, nous avons une réunion importante.", "mode": "text"}
+{"id": "fr_031", "text": "Le chat dort sur la vieille chaise.", "mode": "text"}
+{"id": "fr_032", "text": "Nous avons bu de l'eau fraîche après la course.", "mode": "text"}
+{"id": "fr_033", "text": "Le film commence à neuf heures ce soir.", "mode": "text"}
+{"id": "fr_034", "text": "Mon père lit le journal chaque matin.", "mode": "text"}
+{"id": "fr_035", "text": "Les montagnes sont couvertes de neige.", "mode": "text"}
+{"id": "fr_036", "text": "Le cuisinier a préparé un plat délicieux.", "mode": "text"}
+{"id": "fr_037", "text": "Nous allons au marché acheter des légumes.", "mode": "text"}
+{"id": "fr_038", "text": "La rivière passe près de notre maison.", "mode": "text"}
+{"id": "fr_039", "text": "Les joueurs ont gagné la partie hier soir.", "mode": "text"}
+{"id": "fr_040", "text": "J'ai écrit une longue lettre à mon ami.", "mode": "text"}
+{"id": "fr_041", "text": "La ville compte beaucoup d'édifices modernes.", "mode": "text"}
+{"id": "fr_042", "text": "Le bébé pleure parce qu'il a faim.", "mode": "text"}
+{"id": "fr_043", "text": "Nous avons marché dans le parc pendant une heure.", "mode": "text"}
+{"id": "fr_044", "text": "Le magasin ferme à six heures du soir.", "mode": "text"}
+{"id": "fr_045", "text": "Le professeur a corrigé tous les examens.", "mode": "text"}
+{"id": "fr_046", "text": "Ma sœur étudie la médecine à l'université.", "mode": "text"}
+{"id": "fr_047", "text": "Le vent souffle fort pendant la tempête.", "mode": "text"}
+{"id": "fr_048", "text": "J'ai rangé l'argent dans une boîte sûre.", "mode": "text"}
+{"id": "fr_049", "text": "Les oiseaux chantent au lever du soleil.", "mode": "text"}
+{"id": "fr_050", "text": "Le vieil homme raconte des histoires passionnantes.", "mode": "text"}
+{"id": "fr_051", "text": "Nous devons réparer le toit de la maison.", "mode": "text"}
+{"id": "fr_052", "text": "La petite fille dessine un paysage coloré.", "mode": "text"}
+{"id": "fr_053", "text": "L'autobus était plein ce matin.", "mode": "text"}
+{"id": "fr_054", "text": "Nous avons coupé le gâteau pour la fête.", "mode": "text"}
+{"id": "fr_055", "text": "Les nuages couvrent le ciel cet après-midi.", "mode": "text"}
+{"id": "fr_056", "text": "Mon oncle travaille comme menuisier.", "mode": "text"}
+{"id": "fr_057", "text": "Le chien court après le ballon dans le jardin.", "mode": "text"}
+{"id": "fr_058", "text": "Nous préparons une salade de tomates.", "mode": "text"}
+{"id": "fr_059", "text": "La bibliothèque contient des milliers de livres.", "mode": "text"}
+{"id": "fr_060", "text": "L'horloge de la tour sonne midi.", "mode": "text"}
+{"id": "fr_061", "text": "Les touristes visitent les vieilles ruines.", "mode": "text"}
+{"id": "fr_062", "text": "Elle garde ses souvenirs dans un album.", "mode": "text"}
+{"id": "fr_063", "text": "Le pêcheur est parti en mer très tôt.", "mode": "text"}
+{"id": "fr_064", "text": "J'ai trouvé les clés sous le canapé.", "mode": "text"}
+{"id": "fr_065", "text": "L'orchestre a joué une pièce magnifique.", "mode": "text"}
+{"id": "fr_066", "text": "Le jardinier arrose les plantes chaque jour.", "mode": "text"}
+{"id": "fr_067", "text": "Nous avons acheté des billets pour le concert.", "mode": "text"}
+{"id": "fr_068", "text": "La grand-mère tricote une écharpe de laine.", "mode": "text"}
+{"id": "fr_069", "text": "Le camion transporte des matériaux lourds.", "mode": "text"}
+{"id": "fr_070", "text": "Les étoiles illuminent la nuit claire.", "mode": "text"}
+{"id": "fr_071", "text": "Un bon vin blanc accompagne le repas.", "mode": "text"}
+{"id": "fr_072", "text": "La grenouille verte saute dans l'étang.", "mode": "text"}
+{"id": "fr_073", "text": "Le garçon roux ramasse les feuilles rousses.", "mode": "text"}
+{"id": "fr_074", "text": "Cinq chiens bruns courent dans la rue.", "mode": "text"}
+{"id": "fr_075", "text": "Le musicien joue une jolie mélodie.", "mode": "text"}
+{"id": "fr_076", "text": "La jeune fille cueille des fleurs jaunes.", "mode": "text"}
+{"id": "fr_077", "text": "Trois grands ponts traversent le fleuve.", "mode": "text"}
+{"id": "fr_078", "text": "Le lion rugit dans la jungle lointaine.", "mode": "text"}
+{"id": "fr_079", "text": "Une heure plus tard, ils sont enfin arrivés.", "mode": "text"}
+{"id": "fr_080", "text": "Le chœur chante un chant joyeux.", "mode": "text"}
+{"id": "fr_081", "text": "Le vieux château se dresse sur la colline.", "mode": "text"}
+{"id": "fr_082", "text": "Nous avons entendu un bruit étrange.", "mode": "text"}
+{"id": "fr_083", "text": "Le peintre peint un tableau lumineux.", "mode": "text"}
+{"id": "fr_084", "text": "Les grenouilles coassent près du ruisseau.", "mode": "text"}
+{"id": "fr_085", "text": "Le boulanger prépare du bon pain frais.", "mode": "text"}
+{"id": "fr_086", "text": "Où se trouve l'arrêt d'autobus?", "mode": "text"}
+{"id": "fr_087", "text": "Quelle belle journée de printemps!", "mode": "text"}
+{"id": "fr_088", "text": "Combien coûte ce livre rouge?", "mode": "text"}
+{"id": "fr_089", "text": "J'ai trente-sept ans.", "mode": "text"}
+{"id": "fr_090", "text": "Peux-tu m'aider avec cette valise?", "mode": "text"}
+{"id": "fr_091", "text": "N'oublie pas de fermer la fenêtre!", "mode": "text"}
+{"id": "fr_092", "text": "Il est quatre heures et demie.", "mode": "text"}
+{"id": "fr_093", "text": "Veux-tu du café ou préfères-tu du thé?", "mode": "text"}
+{"id": "fr_094", "text": "Le numéro de téléphone est cinq quatre trois.", "mode": "text"}
+{"id": "fr_095", "text": "Félicitations pour ton nouveau travail!", "mode": "text"}
+{"id": "fr_096", "text": "Quand nous sommes arrivés au village, les gens célébraient une fête traditionnelle avec de la musique, de la nourriture et de la danse sur la place principale.", "mode": "text"}
+{"id": "fr_097", "text": "Le scientifique a expliqué que l'expérience exigeait beaucoup de patience, de précision et plusieurs mois de travail constant au laboratoire.", "mode": "text"}
+{"id": "fr_098", "text": "Pendant les vacances d'été, ma famille et moi avons visité plusieurs villes du pays, en goûtant des plats régionaux et en rencontrant des gens très aimables.", "mode": "text"}
+{"id": "fr_099", "text": "Bien que le chemin fût long et difficile, les randonneurs ont continué à gravir la montagne jusqu'au sommet au coucher du soleil.", "mode": "text"}
+{"id": "fr_100", "text": "La conférence sur l'histoire ancienne a attiré des étudiants, des professeurs et des chercheurs de différentes universités du continent.", "mode": "text"}

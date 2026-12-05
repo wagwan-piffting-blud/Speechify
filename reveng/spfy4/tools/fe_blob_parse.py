@@ -1,4 +1,4 @@
-"""Parse fe_phoneme_blob.bin — the 18,870 bytes RESUME.md calls 'Delta bytecode'.
+"""Parse fe_phoneme_blob.bin — the 18,870 bytes earlier notes called 'Delta bytecode'.
 
 The hexdump does not look like bytecode. It looks like a DESCRIPTOR TABLE:
 a fixed 30-byte stride, 8 leading zero bytes per record (runtime-relocated

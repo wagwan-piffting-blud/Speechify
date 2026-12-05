@@ -1,3 +1,9 @@
 capture_voice.ps1
 /traces_master*
-/engine_ref
+# reference renders of voices that are no longer in the repo, and experiments: local only
+/engine_ref/aicraig/
+/engine_ref/aimara/
+/engine_ref/aimara2/
+/engine_ref/crstom/
+/engine_ref/crysmarafix/
+/engine_ref/donnart/

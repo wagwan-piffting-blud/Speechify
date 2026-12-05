@@ -10,7 +10,7 @@ REPO = HERE.parents[3]
 WORK = Path(tempfile.gettempdir()) / "ratefx"
 
 SYNTH = os.environ.get("SPFY_SYNTH", "/home/wags/ctmp/spfy_build_linux32/src/cli/spfy_synth")
-EXE = str(WORK / "bin" / "spfy_ratefx.exe")
+EXE = str(WORK / "bin" / ("spfy_ratefx.exe" if os.name == "nt" else "spfy_ratefx"))
 NY = str(RATEFX / "spfy_rate.ny")
 TESTER = REPO / "examples" / "ratefx"
 

@@ -6,7 +6,7 @@ Yeah. So turns out after doing a fair amount of research, I found out that "Spee
 
 ## Speechify 2.1.5 vs Speechify 3.0.5
 
-So, there's a few differences between 2.1.5 and 3.0.5 that should be noted (going off the main 2.1.5 User Guide compared to the 3.0.5 User Guide and available DLL code for 3.0.5), the main one being the **file format**. Speechify 2.1.5 uses a **proprietary** file format that is not compatible with the newer 3.0.5 version, which uses the "conventional" VIN/VDB/VCF formats. This means that any files created in 2.1.5 cannot be opened or used in 3.0.5 without conversion. However, from what I can tell, 2.1.5 is more closely aligned to the "source engine" used in Speechify itself, a.k.a. Festival/flite. Yes, you read that right: the base engine for most of the code used in Speechify is actually a modified version of Festival/flite, which is an **open-source** speech synthesis system made by the University of Edinburgh. This is a big deal, because it means that the developers of Speechify (SpeechWorks) were able to leverage the power and flexibility of Festival/flite to create a more natural-sounding voice with their own modifications to it, and it may be possible to "recreate" the same voices in other applications that use Festival/flite more directly, such as flite itself or other TTS engines that support Festival/flite-style voices/files. This is something that I am willing to explore further in the future, but for now, prosodic work continues on Tom and CrysMara. Speaking of:
+So, there's a few differences between 2.1.5 and 3.0.5 that should be noted (going off the main 2.1.5 User Guide compared to the 3.0.5 User Guide and available DLL code for 3.0.5), the main one being the **file format**. As far as I can tell, Speechify 2.1.5 used its own voice file format, not the VIN/VDB/VCF files 3.0.5 uses, so 2.1.5 voice files (if any turn up) would need converting before 3.0.5 could use them. There are also signs that SpeechWorks built on ideas from Festival, the **open-source** speech synthesis system from the University of Edinburgh (flite is its small sibling from Carnegie Mellon): a 3.0.5 VIN carries its duration and pitch models as Festival-style CART trees (`durt` and `f0tr`), and the unit selection works much like Festival's clunits. That is an inference from the files, not something SpeechWorks documented, but if it holds, it may be possible to "recreate" the same voices in tools that use Festival/flite-style voices more directly. This is something that I am willing to explore further in the future, but for now, prosodic work continues on TomNOAA and CrysMara. Speaking of:
 
 ## The AT&T Contract
 
@@ -18,11 +18,25 @@ This is a bit of a paradox, but it's a common one in the world of software devel
 
 ## How do you know that 2.1.5 is the "real" engine?
 
-Thankfully, we have a good, solid piece of evidence that reinforces the idea that 2.1.5 is the "real" engine used by NOAA Weather Radio: the NOAA [CRS VIP (Voice Improvement Processor) User's Guide](https://web.archive.org/web/20170215211205/http://www.nws.noaa.gov/ops2/crs/document/VIP%20USERSGUIDEVIP%20V4.0.pdf). This document, archived directly from noaa.gov, was published in May 2007, and CLEARLY states that the CRS VIP uses Speechify 2.1.5 as its TTS engine as late as 2007(!). This is a strong piece of evidence that supports the idea that 2.1.5 is the "real" engine used by NOAA Weather Radio across the entire fleet of CRS computers, and **not** 3.0.5 or any other version. Earlier releases of VIP used Speechify v1 or v2.01, but 2.1.5 was the last version used before the switch to BMH, which also meant NeoSpeech Paul came onto the scene to replace Speechify entirely, all the way in 2016. This is why you may notice that the voices in 2.1.5 sound different from the voices in 3.0.5, because the software was different, and we don't have it.
+Thankfully, we have a good, solid piece of evidence that reinforces the idea that 2.1.5 is the "real" engine used by NOAA Weather Radio: the NOAA [CRS VIP (Voice Improvement Processor) User's Guide](https://web.archive.org/web/20170215211205/http://www.nws.noaa.gov/ops2/crs/document/VIP%20USERSGUIDEVIP%20V4.0.pdf). This document, archived directly from noaa.gov, was published in May 2007, and CLEARLY states that the CRS VIP uses Speechify 2.1.5 as its TTS engine as late as 2007(!). This is a strong piece of evidence that supports the idea that 2.1.5 is the "real" engine used by NOAA Weather Radio across the entire fleet of CRS computers, and **not** 3.0.5 or any other version. Earlier releases of VIP used Speechify v1 or v2.01, but 2.1.5 was the last version used before the switch to BMH in the mid-2010s, which also meant NeoSpeech Paul came onto the scene to replace Speechify entirely. This is why you may notice that the voices in 2.1.5 sound different from the voices in 3.0.5, because the software was different, and we don't have it.
 
 ## So... what do we do now?
 
 Now, we focus on getting the voices as close as we can to 2.1.5, and we do this by using 3.0.5 as a base and modifying it to match the behavior of 2.1.5 based on the period NWR broadcasts, User Guide, and other sources of information. This is a process that will take time, but it **IS possible** to do.
+
+## What the models are
+
+spfy's "Speechify 2 mode" is the result so far. It keeps the 3.0.5 front end, voice files and audio stage, and replaces the unit selector for a voice that has a model:
+
+- `<voice>.s215` is a learned selector over that voice's own units. It holds gradient-boosted tree models that score each candidate unit, staying in one recording versus jumping to another, and the pitch, length and voicing each sound should land on. The engine plans the whole utterance with it, then plays its picks through the normal 3.0.5 audio path (`spfy/src/usel/s215.c`, `s215_text.c`, `gbdt.c`).
+- `<voice>.s2r` holds phrase rules: text rewrites applied before the front end while the model speaks, mostly pauses 2.1.5 made on air that the 3.0.5 front end does not (for example "warning for, northern").
+- The models are trained on period NWR audio, chiefly the Tom/Donna CRS Wayback Archive below, analysed with MTCUF. The training scripts are in `reveng/s215/` (for example `s215_pack.py`, which writes the `.s215` file).
+
+TomNOAA and CrysMara ship with models. A voice without one falls back to the 3.0.5 selector.
+
+## Using it
+
+How to switch the mode on (`-2` / `--s2m`, the `\!s2m` tag, a `.s2m-enable` file, `SPFY_2_MODE`, the GUI checkbox), what happens when a model is missing, and the related settings are in [SPFY_README.md, "Speechify 2 mode"](SPFY_README.md#speechify-2-mode). Per-voice notes are in [en-US/README.md](en-US/README.md).
 
 ## Resources
 

@@ -1,7 +1,9 @@
-numpy
-scipy
-pyworld
-tqdm
-psutil
-frida
-frida-tools
+# Python packages for the scripts at the repo root, in bin/ and in demos/.
+#
+# bin/server_ctl.py, bin/spfy_watchdog.py and demos/gen_demo.py use only the
+# standard library. vcf_editor.py needs Tk (Debian: apt install python3-tk);
+# the package below adds drag and drop to it and is optional.
+#
+# Other folders keep their own lists: viz/requirements.txt and
+# reveng/spfy4/tools/requirements.txt.
+tkinterdnd2
